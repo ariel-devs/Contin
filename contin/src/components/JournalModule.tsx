@@ -121,51 +121,53 @@ function cents(value: string): number | null {
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
 }
 
-function manualDateToIso(value: string): string | null {
-  const match = /^(\d{2})\/(\d{2})\/(\d{2})$/.exec(value)
-  if (!match) return null
-  const day = Number(match[1])
-  const month = Number(match[2])
-  const year = 2000 + Number(match[3])
-  const date = new Date(Date.UTC(year, month - 1, day))
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    return null
-  }
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+function sanitizeAmount(value: string): string {
+  const cleaned = value.replace(/[^\d.]/g, '')
+  const parts = cleaned.split('.')
+  if (parts.length <= 1) return cleaned.slice(0, 10)
+  const whole = parts[0].slice(0, 10)
+  const fraction = parts.slice(1).join('').slice(0, 2)
+  return `${whole}.${fraction}`
 }
 
 function accountOptions(accounts: Account[]) {
   const accountByKey = new Map(accounts.map((account) => [account.key, account]))
   const children = new Map<string, Account[]>()
   for (const account of accounts) {
-    if (account.parentKey && accountByKey.has(account.parentKey)) {
-      const current = children.get(account.parentKey) ?? []
+    const parentKey =
+      account.parentKey && accountByKey.has(account.parentKey)
+        ? account.parentKey
+        : null
+    if (parentKey) {
+      const current = children.get(parentKey) ?? []
       current.push(account)
-      children.set(account.parentKey, current)
+      children.set(parentKey, current)
     }
   }
 
-  const compareAccounts = (left: Account, right: Account) =>
-    left.codigo.localeCompare(right.codigo, 'es', { numeric: true }) ||
-    left.tipo.localeCompare(right.tipo)
+  const compareAccounts = (left: Account, right: Account) => {
+    const byCode = left.codigo.localeCompare(right.codigo, 'es', { numeric: true })
+    if (byCode !== 0) return byCode
+    if (left.tipo !== right.tipo) return left.tipo === 'PREDETERMINADA' ? -1 : 1
+    return left.nombre.localeCompare(right.nombre, 'es')
+  }
+
   const ordered: Account[] = []
   const visited = new Set<string>()
   const visit = (account: Account, depth: number) => {
     if (visited.has(account.key)) return
     visited.add(account.key)
     ordered.push({ ...account, profundidad: depth })
-    for (const child of (children.get(account.key) ?? []).sort(compareAccounts)) {
+    const kids = children.get(account.key) ?? []
+    for (const child of [...kids].sort(compareAccounts)) {
       visit(child, depth + 1)
     }
   }
+
   const roots = accounts.filter(
     (account) => !account.parentKey || !accountByKey.has(account.parentKey),
   )
-  for (const account of roots.sort(compareAccounts)) visit(account, 0)
+  for (const account of [...roots].sort(compareAccounts)) visit(account, 0)
   for (const account of [...accounts].sort(compareAccounts)) visit(account, 0)
   return ordered
 }
@@ -698,11 +700,11 @@ function JournalPresentation({
     measuredKey === layoutKey
       ? pages
       : [
-          {
-            entries: entries.map((entry) => ({ ...entry, folio: `${entry.numero}/1` })),
-            final: totals,
-          },
-        ]
+        {
+          entries: entries.map((entry) => ({ ...entry, folio: `${entry.numero}/1` })),
+          final: totals,
+        },
+      ]
   const depthByKey = useMemo(
     () => new Map(accounts.map((account) => [account.key, account.profundidad ?? 0])),
     [accounts],
@@ -1112,7 +1114,14 @@ function NewEntryForm({
   onCancel: () => void
   onSuccess: (result: SubmissionResult) => void
 }) {
-  const [fecha, setFecha] = useState('')
+  const defaultDate = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10)
+    const start = isoDate(book.fechaInicio)
+    const end = isoDate(book.fechaFin)
+    return today >= start && today <= end ? today : start
+  }, [book.fechaInicio, book.fechaFin])
+
+  const [fecha, setFecha] = useState(defaultDate)
   const [concepto, setConcepto] = useState('')
   const [lineas, setLineas] = useState<EntryLineDraft[]>([
     { key: 1, cuenta: '', parcial: '', debe: '', haber: '' },
@@ -1128,6 +1137,7 @@ function NewEntryForm({
   const [error, setError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const nextLineKey = useRef(3)
+  const dateInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!autoIva) return
@@ -1157,7 +1167,7 @@ function NewEntryForm({
     [accounts],
   )
   const options = useMemo(() => accountOptions(accounts), [accounts])
-  const parsedDate = manualDateToIso(fecha)
+  const parsedDate = fecha || null
   const dateInPeriod =
     parsedDate !== null &&
     parsedDate >= isoDate(book.fechaInicio) &&
@@ -1226,11 +1236,22 @@ function NewEntryForm({
     setLineas((current) => current.filter((line) => line.key !== key))
   }
 
+  function openDatePicker() {
+    const input = dateInputRef.current
+    if (!input) return
+    if ('showPicker' in input) {
+      ; (input as HTMLInputElement & { showPicker: () => void }).showPicker()
+    } else {
+      input.focus()
+      input.click()
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     if (!parsedDate) {
-      setError('Ingresa una fecha válida con formato DD/MM/AA.')
+      setError('Selecciona una fecha válida.')
       return
     }
     if (!dateInPeriod) {
@@ -1358,21 +1379,29 @@ function NewEntryForm({
           <div className="journal-entry-meta">
             <label>
               <span>Fecha <b>*</b></span>
-              <input
-                autoComplete="off"
-                inputMode="numeric"
-                maxLength={8}
-                onChange={(event) =>
-                  setFecha(event.target.value.replace(/[^\d/]/g, '').slice(0, 8))
-                }
-                placeholder="DD/MM/AA"
-                value={fecha}
-                aria-invalid={Boolean(fecha && !parsedDate)}
-              />
+              <div className="journal-date-input">
+                <input
+                  ref={dateInputRef}
+                  type="date"
+                  value={fecha}
+                  min={isoDate(book.fechaInicio)}
+                  max={isoDate(book.fechaFin)}
+                  onChange={(event) => setFecha(event.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="journal-date-picker-button"
+                  aria-label="Abrir calendario"
+                  onClick={openDatePicker}
+                >
+                  <Icon name="calendar" size={16} />
+                </button>
+              </div>
               <small>
                 Período: {displayShortDate(book.fechaInicio)} – {displayShortDate(book.fechaFin)}
               </small>
-              {fecha && parsedDate && !dateInPeriod && (
+              {fecha && !dateInPeriod && (
                 <small className="journal-field-error">
                   Fecha fuera del período seleccionado.
                 </small>
@@ -1452,10 +1481,11 @@ function NewEntryForm({
               <label>
                 <span>Base gravada <b>*</b></span>
                 <input
+                  type="text"
                   inputMode="decimal"
                   placeholder="0.00"
                   value={baseGravada}
-                  onChange={(event) => setBaseGravada(event.target.value)}
+                  onChange={(event) => setBaseGravada(sanitizeAmount(event.target.value))}
                 />
                 <small>
                   IVA calculado: {displayMoney(ivaPreviewCents / 100)}
@@ -1560,7 +1590,7 @@ function NewEntryForm({
                           value={account.key}
                           disabled={account.estado !== 'ACTIVA' || !account.permiteMovimientos}
                         >
-                          {`${'　'.repeat(Math.min(account.profundidad ?? 0, 8))}${account.codigo} · ${account.nombre}${account.permiteMovimientos ? '' : ' (agrupadora)'}`}
+                          {`${'— '.repeat(Math.min(account.profundidad ?? 0, 8))}${account.codigo} · ${account.nombre}${account.permiteMovimientos ? '' : ' (agrupadora)'}`}
                         </option>
                       ))}
                     </select>
@@ -1568,53 +1598,45 @@ function NewEntryForm({
                   <label>
                     <span className="visually-hidden">Parcial del movimiento {index + 1}</span>
                     <input
+                      type="text"
                       inputMode="decimal"
-                      min="0"
                       placeholder="—"
-                      step="0.01"
-                      type="number"
                       value={line.parcial}
                       onChange={(event) =>
-                        updateLine(line.key, { parcial: event.target.value })
+                        updateLine(line.key, { parcial: sanitizeAmount(event.target.value) })
                       }
                     />
                   </label>
                   <label>
                     <span className="visually-hidden">Debe del movimiento {index + 1}</span>
                     <input
+                      type="text"
                       inputMode="decimal"
-                      min="0"
                       placeholder="0.00"
-                      step="0.01"
-                      type="number"
                       value={line.debe}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const value = sanitizeAmount(event.target.value)
                         updateLine(line.key, {
-                          debe: event.target.value,
-                          ...(event.target.value && Number(event.target.value) > 0
-                            ? { haber: '0' }
-                            : {}),
+                          debe: value,
+                          ...(value && Number(value) > 0 ? { haber: '0' } : {}),
                         })
-                      }
+                      }}
                     />
                   </label>
                   <label>
                     <span className="visually-hidden">Haber del movimiento {index + 1}</span>
                     <input
+                      type="text"
                       inputMode="decimal"
-                      min="0"
                       placeholder="0.00"
-                      step="0.01"
-                      type="number"
                       value={line.haber}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const value = sanitizeAmount(event.target.value)
                         updateLine(line.key, {
-                          haber: event.target.value,
-                          ...(event.target.value && Number(event.target.value) > 0
-                            ? { debe: '0' }
-                            : {}),
+                          haber: value,
+                          ...(value && Number(value) > 0 ? { debe: '0' } : {}),
                         })
-                      }
+                      }}
                     />
                   </label>
                   <button

@@ -1652,7 +1652,11 @@ app.get(
            SELECT C.[key], C.tipo, C.id, C.codigo, C.nombre, C.parentKey,
                   C.estado, C.permiteMovimientos, COALESCE(A.profundidad, 0) AS profundidad
            FROM Cuentas C LEFT JOIN Arbol A ON A.[key] = C.[key]
-           ORDER BY C.codigo, C.tipo
+           ORDER BY
+             COALESCE(A.profundidad, 0) ASC,
+             TRY_CAST(C.codigo AS INT) ASC,
+             C.codigo ASC,
+             C.tipo ASC
            OPTION (MAXRECURSION 100)`,
         )
 
