@@ -214,10 +214,13 @@ function buildPages(
     }
 
     const pageTotals = pageEntries.reduce(
-      (totals, entry) => ({
-        debe: totals.debe + entry.lines.reduce((sum, line) => sum + line.debe, 0),
-        haber: totals.haber + entry.lines.reduce((sum, line) => sum + line.haber, 0),
-      }),
+      (totals, entry) => {
+        if (entry.estado === 'ANULADA') return totals
+        return {
+          debe: totals.debe + entry.lines.reduce((sum, line) => sum + line.debe, 0),
+          haber: totals.haber + entry.lines.reduce((sum, line) => sum + line.haber, 0),
+        }
+      },
       previousTotals,
     )
     const isFinalPage = index === entries.length
@@ -595,6 +598,32 @@ function JournalModule({
         </div>
       )}
 
+      {journal && journal.entries.length > 0 && (
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '15px', padding: '10px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+          <span style={{ fontSize: '12px', fontWeight: 'bold', width: '100%', color: '#475569' }}>Acciones Rápidas (Anular partidas):</span>
+          {journal.entries.map((entry) => (
+            entry.estado === 'CONTABILIZADA' && (
+              <button
+                key={entry.id}
+                onClick={() => setAnularEntry(entry)}
+                style={{
+                  padding: '6px 12px',
+                  background: '#fff',
+                  border: '1px solid #fca5a5',
+                  borderRadius: '6px',
+                  color: '#b91c1c',
+                  fontSize: '11px',
+                  cursor: 'pointer',
+                  fontWeight: 600
+                }}
+              >
+                Anular Partida N.º {entry.numero}
+              </button>
+            )
+          ))}
+        </div>
+      )}
+
       {isLoading ? (
         <div className="journal-loading" role="status">
           <span className="loading-spinner" />
@@ -868,26 +897,6 @@ function JournalSheet({
                       ANULADA
                     </span>
                   )}
-                  {!measure && entry.estado === 'CONTABILIZADA' && (
-                    <button
-                      type="button"
-                      onClick={() => onAnular(entry)}
-                      style={{
-                        marginLeft: 'auto',
-                        padding: '2px 7px',
-                        border: '1px solid #f0d7d7',
-                        borderRadius: '5px',
-                        color: '#9b4545',
-                        background: '#fff',
-                        fontSize: '8px',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        float: 'right',
-                      }}
-                    >
-                      Anular
-                    </button>
-                  )}
                 </td>
               </tr>
               {entry.lines.map((line, index) => (
@@ -900,8 +909,16 @@ function JournalSheet({
                         paddingInlineStart: `${Math.min(depthByKey.get(line.accountKey) ?? 0, 12) * 12}px`,
                       }}
                     >
-                      <span className="journal-account-code">{line.codigo}</span>
-                      {line.cuenta}
+                      <span
+                        className="journal-account-name"
+                        style={{
+                          opacity: entry.estado === 'ANULADA' ? 0.5 : 1,
+                          textDecoration: entry.estado === 'ANULADA' ? 'line-through' : 'none'
+                        }}
+                      >
+                        <span className="journal-account-code">{line.codigo}</span>
+                        {line.cuenta}
+                      </span>
                     </span>
                   </td>
                   <td>{index === 0 ? entry.folio : ''}</td>
@@ -918,7 +935,30 @@ function JournalSheet({
               ))}
               <tr className="journal-concept-row">
                 <td />
-                <td colSpan={5}>Concepto: {entry.concepto}</td>
+                <td colSpan={5}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span>Concepto: {entry.concepto}</span>
+
+                    {!measure && entry.estado === 'CONTABILIZADA' && (
+                      <button
+                        type="button"
+                        onClick={() => onAnular(entry)}
+                        style={{
+                          padding: '4px 10px',
+                          border: '1px solid #f0d7d7',
+                          borderRadius: '5px',
+                          color: '#9b4545',
+                          background: '#fff',
+                          fontSize: '10px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Anular Partida
+                      </button>
+                    )}
+                  </div>
+                </td>
               </tr>
             </tbody>
           ))}

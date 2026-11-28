@@ -1746,6 +1746,7 @@ app.get(
         .input('desde', sql.Date, dateFrom)
         .input('hasta', sql.Date, dateTo)
         .input('numero', sql.Int, entryNumber)
+        .input('estado', sql.VarChar(20), request.query.estado || null)
         .query(
           `SELECT P.id_partida AS id, P.numero_partida AS numero,
                   P.fecha, P.concepto,
@@ -1776,6 +1777,7 @@ app.get(
              AND (@desde IS NULL OR P.fecha >= @desde)
              AND (@hasta IS NULL OR P.fecha <= @hasta)
              AND (@numero IS NULL OR P.numero_partida = @numero)
+             AND (@estado IS NULL OR P.estado = @estado)
            ORDER BY P.fecha, P.numero_partida, M.id_movimiento`,
         )
 
@@ -2100,6 +2102,21 @@ app.post(
         return
       }
 
+      // Verificar que no se haya generado el cierre aún
+      const alreadyClosed = await transaction
+        .request()
+        .input('id_libro', sql.Int, bookId)
+        .query<{ id: number }>(
+          `SELECT id_partida AS id FROM PARTIDA
+           WHERE id_libro = @id_libro AND concepto = 'Partida de Cierre del Ejercicio' AND estado = 'CONTABILIZADA'`
+        )
+
+      if (alreadyClosed.recordset.length > 0) {
+        await transaction.rollback()
+        response.status(400).json({ message: 'El período ya tiene una partida de cierre. No puedes registrar más movimientos.' })
+        return
+      }
+
       const isoEntryDate = entryDate.toISOString().slice(0, 10)
       const isoStartDate = new Date(book.fechaInicio).toISOString().slice(0, 10)
       const isoEndDate = new Date(book.fechaFin).toISOString().slice(0, 10)
@@ -2261,6 +2278,18 @@ app.post(
         response.status(404).json({ message: 'No se encontró la empresa seleccionada.' })
         return
       }
+
+      // Validar que el período esté abierto
+      const bookStatus = await connection
+        .request()
+        .input('id_libro', sql.Int, bookId)
+        .query<{ estado: string }>('SELECT estado FROM LIBRO WHERE id_libro = @id_libro')
+
+      if (bookStatus.recordset[0]?.estado !== 'ABIERTO') {
+        response.status(400).json({ message: 'No se puede anular una partida de un período cerrado.' })
+        return
+      }
+
       const ownedEntry = await connection
         .request()
         .input('id_empresa', sql.Int, companyId)
@@ -3147,6 +3176,364 @@ app.get(
   },
 )
 
+app.post(
+  '/api/companies/:companyId/books/:bookId/cierre',
+  authenticate,
+  async (request, response) => {
+    const companyId = parsePositiveId(request.params.companyId)
+    const bookId = parsePositiveId(request.params.bookId)
+
+    if (companyId === null || bookId === null) {
+      response.status(400).json({ message: 'La empresa o el período seleccionado no son válidos.' })
+      return
+    }
+
+    try {
+      const connection = await database.connect()
+      if (!await userOwnsCompany(connection, request.authenticatedUserId!, companyId)) {
+        response.status(404).json({ message: 'No se encontró la empresa seleccionada.' })
+        return
+      }
+
+      const transaction = new sql.Transaction(connection)
+      await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE)
+
+      // Validar que NO exista una partida de cierre previa en este período
+      const existingCierre = await transaction
+        .request()
+        .input('id_libro', sql.Int, bookId)
+        .query<{ id: number }>(
+          `SELECT id_partida AS id FROM PARTIDA
+           WHERE id_libro = @id_libro AND concepto = 'Partida de Cierre del Ejercicio' AND estado = 'CONTABILIZADA'`
+        )
+
+      if (existingCierre.recordset.length > 0) {
+        await transaction.rollback()
+        response.status(400).json({ message: 'Ya existe una Partida de Cierre contabilizada en este período. No se puede volver a generar.' })
+        return
+      }
+
+      try {
+        const ownedBook = await transaction
+          .request()
+          .input('id_usuario', sql.Int, request.authenticatedUserId!)
+          .input('id_empresa', sql.Int, companyId)
+          .input('id_libro', sql.Int, bookId)
+          .query<{ id: number; estado: string; fechaFin: Date }>(
+            `SELECT L.id_libro AS id, L.estado, L.fecha_fin AS fechaFin
+             FROM LIBRO L WITH (UPDLOCK, HOLDLOCK)
+             INNER JOIN EMPRESA E WITH (UPDLOCK, HOLDLOCK) ON E.id_empresa = L.id_empresa
+             WHERE E.id_usuario = @id_usuario AND E.id_empresa = @id_empresa AND L.id_libro = @id_libro`
+          )
+
+        const book = ownedBook.recordset[0]
+        if (!book) {
+          await transaction.rollback()
+          response.status(404).json({ message: 'No se encontró el período contable seleccionado.' })
+          return
+        }
+        if (book.estado !== 'ABIERTO') {
+          await transaction.rollback()
+          response.status(400).json({ message: 'El período debe estar abierto para generar un cierre.' })
+          return
+        }
+
+        // 1. Obtener los saldos de las cuentas de resultado
+        const saldos = await transaction
+          .request()
+          .input('id_libro', sql.Int, bookId)
+          .query<{ cuentaId: number, tipoCuenta: string, saldo: number, clasificacion: string }>(`
+            SELECT
+              COALESCE(CP.id_cuenta, CC.id_cuenta) AS cuentaId,
+              CASE WHEN M.id_cuenta_predeterminada IS NOT NULL THEN 'PREDETERMINADA' ELSE 'PERSONALIZADA' END AS tipoCuenta,
+              COALESCE(CP.clasificacion, CC.clasificacion) AS clasificacion,
+              SUM(CASE WHEN COALESCE(CP.naturaleza, CC.naturaleza) = 'DEUDORA' THEN M.debe - M.haber ELSE M.haber - M.debe END) AS saldo
+            FROM MOVIMIENTO M
+            INNER JOIN PARTIDA P ON P.id_partida = M.id_partida
+            LEFT JOIN CUENTA_PREDETERMINADA CP ON CP.id_cuenta = M.id_cuenta_predeterminada
+            LEFT JOIN CUENTA_PERSONALIZADA CC ON CC.id_cuenta = M.id_cuenta_personalizada
+            WHERE P.id_libro = @id_libro AND P.estado = 'CONTABILIZADA'
+            GROUP BY COALESCE(CP.id_cuenta, CC.id_cuenta), M.id_cuenta_predeterminada, COALESCE(CP.clasificacion, CC.clasificacion)
+            HAVING SUM(CASE WHEN COALESCE(CP.naturaleza, CC.naturaleza) = 'DEUDORA' THEN M.debe - M.haber ELSE M.haber - M.debe END) <> 0
+          `)
+
+        const cuentasConSaldo = saldos.recordset
+        if (cuentasConSaldo.length === 0) {
+          await transaction.rollback()
+          response.status(400).json({ message: 'No hay saldos pendientes de cierre en este período.' })
+          return
+        }
+
+        // 2. Calcular la utilidad (Ingresos - Gastos)
+        let totalIngresos = 0
+        let totalGastos = 0
+        for (const c of cuentasConSaldo) {
+          if (c.clasificacion === 'INGRESO') totalIngresos += Math.abs(c.saldo)
+          if (c.clasificacion === 'GASTO' || c.clasificacion === 'COSTO') totalGastos += Math.abs(c.saldo)
+        }
+        const utilidad = totalIngresos - totalGastos
+
+        // 3. Crear la cabecera de la PARTIDA
+        const nextNumber = await transaction
+          .request()
+          .input('id_libro', sql.Int, bookId)
+          .query<{ numero: number }>(
+            `SELECT COALESCE(MAX(numero_partida), 0) + 1 AS numero FROM PARTIDA WITH (UPDLOCK, HOLDLOCK) WHERE id_libro = @id_libro`
+          )
+        const entryNumber = nextNumber.recordset[0].numero
+
+        const insertedEntry = await transaction
+          .request()
+          .input('id_libro', sql.Int, bookId)
+          .input('numero_partida', sql.Int, entryNumber)
+          .input('fecha', sql.Date, book.fechaFin)
+          .input('concepto', sql.VarChar(250), 'Partida de Cierre del Ejercicio')
+          .query<{ id: number }>(
+            `INSERT INTO PARTIDA (id_libro, numero_partida, fecha, concepto, estado, tipo_operacion)
+             OUTPUT INSERTED.id_partida AS id
+             VALUES (@id_libro, @numero_partida, @fecha, @concepto, 'BORRADOR', 'AJUSTE')`
+          )
+        const entryId = insertedEntry.recordset[0].id
+
+        // 4. Crear los movimientos para dejar las cuentas en cero
+        for (const cuenta of cuentasConSaldo) {
+          // Si el saldo es positivo en su naturaleza, para cerrarlo se hace lo contrario
+          const debe = cuenta.saldo < 0 ? Math.abs(cuenta.saldo) : 0
+          const haber = cuenta.saldo > 0 ? cuenta.saldo : 0
+
+          await transaction
+            .request()
+            .input('id_partida', sql.Int, entryId)
+            .input('id_cuenta_predeterminada', sql.Int, cuenta.tipoCuenta === 'PREDETERMINADA' ? cuenta.cuentaId : null)
+            .input('id_cuenta_personalizada', sql.Int, cuenta.tipoCuenta === 'PERSONALIZADA' ? cuenta.cuentaId : null)
+            .input('debe', sql.Decimal(12, 2), debe)
+            .input('haber', sql.Decimal(12, 2), haber)
+            .query(`
+              INSERT INTO MOVIMIENTO (id_partida, id_cuenta_predeterminada, id_cuenta_personalizada, debe, haber)
+              VALUES (@id_partida, @id_cuenta_predeterminada, @id_cuenta_personalizada, @debe, @haber)
+            `)
+        }
+
+        // 5. Agregar la cuenta de Patrimonio (Resultados del Ejercicio)
+        // NOTA: Asegúrate de que esta cuenta exista en tu catálogo (ej. código '310101')
+        if (utilidad !== 0) {
+          const patrimonioAccount = await transaction.request().query<{ id: number }>(
+            `SELECT id_cuenta AS id FROM CUENTA_PREDETERMINADA WHERE codigo = '310101' AND estado = 'ACTIVA'`
+          )
+          const patId = patrimonioAccount.recordset[0]?.id
+
+          if (!patId) {
+            await transaction.rollback()
+            response.status(400).json({ message: 'No existe la cuenta 310101 (Resultados del Ejercicio) para contabilizar la utilidad.' })
+            return
+          }
+
+          await transaction
+            .request()
+            .input('id_partida', sql.Int, entryId)
+            .input('id_cuenta_predeterminada', sql.Int, patId)
+            .input('debe', sql.Decimal(12, 2), utilidad < 0 ? Math.abs(utilidad) : 0)
+            .input('haber', sql.Decimal(12, 2), utilidad > 0 ? utilidad : 0)
+            .query(`
+              INSERT INTO MOVIMIENTO (id_partida, id_cuenta_predeterminada, debe, haber)
+              VALUES (@id_partida, @id_cuenta_predeterminada, @debe, @haber)
+            `)
+        }
+
+        // 6. Contabilizar la partida (Usando tu SP existente)
+        await transaction.request().input('IdPartida', sql.Int, entryId).execute('dbo.sp_ContabilizarPartida')
+
+        await transaction.commit()
+        response.status(201).json({ message: 'Cierre generado con éxito.', idPartida: entryId, numero: entryNumber })
+
+      } catch (innerError) {
+        await transaction.rollback()
+        throw innerError
+      }
+
+    } catch (error) {
+      console.error('Error al generar cierre:', error)
+      response.status(500).json({ message: 'No fue posible generar la partida de cierre.' })
+    }
+  }
+)
+
+app.post(
+  '/api/companies/:companyId/books/:bookId/cierre',
+  authenticate,
+  async (request, response) => {
+    const companyId = parsePositiveId(request.params.companyId)
+    const bookId = parsePositiveId(request.params.bookId)
+
+    if (companyId === null || bookId === null) {
+      response.status(400).json({ message: 'La empresa o el período seleccionado no son válidos.' })
+      return
+    }
+
+    try {
+      const connection = await database.connect()
+      if (!await userOwnsCompany(connection, request.authenticatedUserId!, companyId)) {
+        response.status(404).json({ message: 'No se encontró la empresa seleccionada.' })
+        return
+      }
+
+      const transaction = new sql.Transaction(connection)
+      await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE)
+
+      try {
+        const ownedBook = await transaction
+          .request()
+          .input('id_usuario', sql.Int, request.authenticatedUserId!)
+          .input('id_empresa', sql.Int, companyId)
+          .input('id_libro', sql.Int, bookId)
+          .query<{ id: number; estado: string; fechaFin: Date }>(
+            `SELECT L.id_libro AS id, L.estado, L.fecha_fin AS fechaFin
+             FROM LIBRO L WITH (UPDLOCK, HOLDLOCK)
+             INNER JOIN EMPRESA E WITH (UPDLOCK, HOLDLOCK) ON E.id_empresa = L.id_empresa
+             WHERE E.id_usuario = @id_usuario AND E.id_empresa = @id_empresa AND L.id_libro = @id_libro`
+          )
+
+        const book = ownedBook.recordset[0]
+        if (!book) {
+          await transaction.rollback()
+          response.status(404).json({ message: 'No se encontró el período contable seleccionado.' })
+          return
+        }
+        if (book.estado !== 'ABIERTO') {
+          await transaction.rollback()
+          response.status(400).json({ message: 'El período debe estar abierto para generar un cierre.' })
+          return
+        }
+
+        // 1. Obtener los saldos de las cuentas de resultado
+        const saldos = await transaction
+          .request()
+          .input('id_libro', sql.Int, bookId)
+          .query<{ cuentaId: number, tipoCuenta: string, saldo: number, clasificacion: string }>(`
+            SELECT
+              COALESCE(CP.id_cuenta, CC.id_cuenta) AS cuentaId,
+              CASE WHEN M.id_cuenta_predeterminada IS NOT NULL THEN 'PREDETERMINADA' ELSE 'PERSONALIZADA' END AS tipoCuenta,
+              COALESCE(CP.clasificacion, CC.clasificacion) AS clasificacion,
+              SUM(CASE WHEN COALESCE(CP.naturaleza, CC.naturaleza) = 'DEUDORA' THEN M.debe - M.haber ELSE M.haber - M.debe END) AS saldo
+            FROM MOVIMIENTO M
+            INNER JOIN PARTIDA P ON P.id_partida = M.id_partida
+            LEFT JOIN CUENTA_PREDETERMINADA CP ON CP.id_cuenta = M.id_cuenta_predeterminada
+            LEFT JOIN CUENTA_PERSONALIZADA CC ON CC.id_cuenta = M.id_cuenta_personalizada
+            WHERE P.id_libro = @id_libro AND P.estado = 'CONTABILIZADA'
+            GROUP BY COALESCE(CP.id_cuenta, CC.id_cuenta), M.id_cuenta_predeterminada, COALESCE(CP.clasificacion, CC.clasificacion)
+            HAVING SUM(CASE WHEN COALESCE(CP.naturaleza, CC.naturaleza) = 'DEUDORA' THEN M.debe - M.haber ELSE M.haber - M.debe END) <> 0
+          `)
+
+        const cuentasConSaldo = saldos.recordset
+        if (cuentasConSaldo.length === 0) {
+          await transaction.rollback()
+          response.status(400).json({ message: 'No hay saldos pendientes de cierre en este período.' })
+          return
+        }
+
+        // 2. Calcular la utilidad (Ingresos - Gastos)
+        let totalIngresos = 0
+        let totalGastos = 0
+        for (const c of cuentasConSaldo) {
+          if (c.clasificacion === 'INGRESO') totalIngresos += Math.abs(c.saldo)
+          if (c.clasificacion === 'GASTO' || c.clasificacion === 'COSTO') totalGastos += Math.abs(c.saldo)
+        }
+        const utilidad = totalIngresos - totalGastos
+
+        // 3. Crear la cabecera de la PARTIDA
+        const nextNumber = await transaction
+          .request()
+          .input('id_libro', sql.Int, bookId)
+          .query<{ numero: number }>(
+            `SELECT COALESCE(MAX(numero_partida), 0) + 1 AS numero FROM PARTIDA WITH (UPDLOCK, HOLDLOCK) WHERE id_libro = @id_libro`
+          )
+        const entryNumber = nextNumber.recordset[0].numero
+
+        const insertedEntry = await transaction
+          .request()
+          .input('id_libro', sql.Int, bookId)
+          .input('numero_partida', sql.Int, entryNumber)
+          .input('fecha', sql.Date, book.fechaFin)
+          .input('concepto', sql.VarChar(250), 'Partida de Cierre del Ejercicio')
+          .query<{ id: number }>(
+            `INSERT INTO PARTIDA (id_libro, numero_partida, fecha, concepto, estado, tipo_operacion)
+             OUTPUT INSERTED.id_partida AS id
+             VALUES (@id_libro, @numero_partida, @fecha, @concepto, 'BORRADOR', 'AJUSTE')`
+          )
+        const entryId = insertedEntry.recordset[0].id
+
+        // 4. Crear los movimientos para dejar las cuentas en cero
+        for (const cuenta of cuentasConSaldo) {
+          // Si el saldo es positivo en su naturaleza, para cerrarlo se hace lo contrario
+          const debe = cuenta.saldo < 0 ? Math.abs(cuenta.saldo) : 0
+          const haber = cuenta.saldo > 0 ? cuenta.saldo : 0
+
+          await transaction
+            .request()
+            .input('id_partida', sql.Int, entryId)
+            .input('id_cuenta_predeterminada', sql.Int, cuenta.tipoCuenta === 'PREDETERMINADA' ? cuenta.cuentaId : null)
+            .input('id_cuenta_personalizada', sql.Int, cuenta.tipoCuenta === 'PERSONALIZADA' ? cuenta.cuentaId : null)
+            .input('debe', sql.Decimal(12, 2), debe)
+            .input('haber', sql.Decimal(12, 2), haber)
+            .query(`
+              INSERT INTO MOVIMIENTO (id_partida, id_cuenta_predeterminada, id_cuenta_personalizada, debe, haber)
+              VALUES (@id_partida, @id_cuenta_predeterminada, @id_cuenta_personalizada, @debe, @haber)
+            `)
+        }
+
+        // 5. Agregar la cuenta de Patrimonio (Resultados del Ejercicio)
+        if (utilidad !== 0) {
+          // Si hay utilidad (ganancia) usamos 3104. Si hay pérdida usamos 3106.
+          const codigoCuenta = utilidad > 0 ? '3104' : '3106'
+
+          const patrimonioAccount = await transaction.request()
+            .input('codigo', sql.VarChar(20), codigoCuenta)
+            .query<{ id: number }>(
+              `SELECT id_cuenta AS id FROM CUENTA_PREDETERMINADA WHERE codigo = @codigo AND estado = 'ACTIVA'`
+            )
+
+          const patId = patrimonioAccount.recordset[0]?.id
+
+          if (!patId) {
+            await transaction.rollback()
+            response.status(400).json({
+              message: `No existe la cuenta ${codigoCuenta} en el catálogo para contabilizar el resultado.`
+            })
+            return
+          }
+
+          await transaction
+            .request()
+            .input('id_partida', sql.Int, entryId)
+            .input('id_cuenta_predeterminada', sql.Int, patId)
+            // Si es pérdida, la cuenta 3106 es de naturaleza deudora, así que va al Debe.
+            // Si es utilidad, la cuenta 3104 es acreedora, así que va al Haber.
+            .input('debe', sql.Decimal(12, 2), utilidad < 0 ? Math.abs(utilidad) : 0)
+            .input('haber', sql.Decimal(12, 2), utilidad > 0 ? utilidad : 0)
+            .query(`
+              INSERT INTO MOVIMIENTO (id_partida, id_cuenta_predeterminada, debe, haber)
+              VALUES (@id_partida, @id_cuenta_predeterminada, @debe, @haber)
+            `)
+        }
+
+        // 6. Contabilizar la partida (Usando tu SP existente)
+        await transaction.request().input('IdPartida', sql.Int, entryId).execute('dbo.sp_ContabilizarPartida')
+
+        await transaction.commit()
+        response.status(201).json({ message: 'Cierre generado con éxito.', idPartida: entryId, numero: entryNumber })
+
+      } catch (innerError) {
+        await transaction.rollback()
+        throw innerError
+      }
+
+    } catch (error) {
+      console.error('Error al generar cierre:', error)
+      response.status(500).json({ message: 'No fue posible generar la partida de cierre.' })
+    }
+  }
+)
+
 app.get(
   '/api/reportes/partidas-cierre',
   authenticate,
@@ -3215,7 +3602,7 @@ app.get(
            AND P.fecha BETWEEN @fecha_inicio AND @fecha_fin
            AND (
              COALESCE(CP.clasificacion, CC.clasificacion) IN ('INGRESO', 'GASTO', 'COSTO')
-             OR LEFT(COALESCE(CP.codigo, CC.codigo), 1) IN ('4', '5', '6')
+             OR LEFT(COALESCE(CP.codigo, CC.codigo), 1) IN ('4', '5')
            )
            ${companyFilter}
        ),
@@ -3251,6 +3638,8 @@ app.get(
     }
   },
 )
+
+
 
 const port = Number(process.env.PORT ?? 3000)
 app.listen(port, () => {

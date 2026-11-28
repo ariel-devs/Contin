@@ -1,9 +1,24 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { getPartidasCierre, type CierreData } from '../services/accountingApi'
+import { apiRequest } from '../services/accountingApi'
 import type { Book, Company, LoginSession } from '../types/accounting'
-import { formatMoney } from '../utils/format'
+import { formatMoney, formatShortDate } from '../utils/format'
 import { Icon } from './Icon'
 import './CierreModule.css'
+
+type MovimientoCierre = {
+  idPartida: number
+  numeroPartida: number
+  fecha: string
+  concepto: string
+  clasificacion: string
+  codigo: string
+  naturaleza: string
+  saldo: number
+}
+
+type CierreResponse = {
+  movimientos: MovimientoCierre[]
+}
 
 function CierreModule({
   session,
@@ -18,45 +33,37 @@ function CierreModule({
   const initialHasta = book?.fechaFin.slice(0, 10) ?? ''
   const [desde, setDesde] = useState(initialDesde)
   const [hasta, setHasta] = useState(initialHasta)
-  const [data, setData] = useState<CierreData | null>(null)
+  const [data, setData] = useState<CierreResponse | null>(null)
   const [isLoading, setIsLoading] = useState(Boolean(initialDesde && initialHasta))
   const [error, setError] = useState('')
+  const [exito, setExito] = useState('')
+
+  const cargarDatos = async (fechaIni: string, fechaFin: string) => {
+    setIsLoading(true)
+    setError('')
+    try {
+      const query = new URLSearchParams({
+        fecha_inicio: fechaIni,
+        fecha_fin: fechaFin,
+        id_empresa: String(company.id),
+      })
+      const result = await apiRequest<CierreResponse>(session, `/api/reportes/partidas-cierre?${query.toString()}`)
+      setData(result)
+    } catch (err) {
+      setData(null)
+      setError(err instanceof Error ? err.message : 'No fue posible consultar las partidas de cierre.')
+    } finally {
+      setIsLoading(false)
+    }
+  }
 
   useEffect(() => {
-    if (!initialDesde || !initialHasta) return
-
-    let active = true
-    getPartidasCierre(session.token, {
-      fecha_inicio: initialDesde,
-      fecha_fin: initialHasta,
-      id_empresa: company.id,
-    })
-      .then((result) => {
-        if (active) {
-          setError('')
-          setData(result)
-        }
-      })
-      .catch((loadError: unknown) => {
-        if (active) {
-          setData(null)
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : 'No fue posible consultar las partidas de cierre.',
-          )
-        }
-      })
-      .finally(() => {
-        if (active) setIsLoading(false)
-      })
-
-    return () => {
-      active = false
+    if (initialDesde && initialHasta) {
+      void cargarDatos(initialDesde, initialHasta)
     }
-  }, [company.id, session.token, initialDesde, initialHasta])
+  }, [company.id, session, initialDesde, initialHasta])
 
-  async function handleGenerate(event: FormEvent<HTMLFormElement>) {
+  async function handleGenerarCierre(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!desde || !hasta) {
       setError('Selecciona las fechas de inicio y fin.')
@@ -69,26 +76,38 @@ function CierreModule({
 
     setIsLoading(true)
     setError('')
+    setExito('')
+
     try {
-      const result = await getPartidasCierre(session.token, {
-        fecha_inicio: desde,
-        fecha_fin: hasta,
-        id_empresa: company.id,
+      // 1. Mandar a generar el cierre (POST)
+      if (!book) throw new Error('No hay un libro seleccionado')
+
+      await apiRequest(session, `/api/companies/${company.id}/books/${book.id}/cierre`, {
+        method: 'POST',
       })
-      setData(result)
-    } catch (loadError) {
-      setData(null)
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : 'No fue posible consultar las partidas de cierre.',
-      )
+
+      setExito('¡Partida de cierre generada y contabilizada correctamente!')
+
+      // 2. Recargar la tabla
+      await cargarDatos(desde, hasta)
+    } catch (err: any) {
+      setError(err instanceof Error ? err.message : 'Error al generar el cierre contable.')
     } finally {
       setIsLoading(false)
     }
   }
 
-  const utilidad = data?.resumen.utilidadPerdida ?? 0
+  const movimientos = data?.movimientos ?? []
+
+  const totalIngresos = movimientos
+    .filter((m) => m.clasificacion === 'INGRESO')
+    .reduce((sum, m) => sum + Math.abs(m.saldo), 0)
+
+  const totalGastos = movimientos
+    .filter((m) => m.clasificacion === 'GASTO' || m.clasificacion === 'COSTO')
+    .reduce((sum, m) => sum + Math.abs(m.saldo), 0)
+
+  const utilidad = totalIngresos - totalGastos
 
   return (
     <section className="cierre-module">
@@ -102,7 +121,7 @@ function CierreModule({
         </div>
       </header>
 
-      <form className="cierre-filters" onSubmit={(event) => void handleGenerate(event)}>
+      <form className="cierre-filters" onSubmit={handleGenerarCierre}>
         <label>
           Fecha inicio
           <input
@@ -122,8 +141,8 @@ function CierreModule({
           />
         </label>
         <button className="primary-button" type="submit" disabled={isLoading}>
-          <Icon name="search" size={16} />
-          {isLoading ? 'Generando...' : 'Generar'}
+          <Icon name={isLoading ? "refresh" : "check"} size={16} />
+          {isLoading ? 'Procesando...' : 'Generar Cierre Contable'}
         </button>
       </form>
 
@@ -134,15 +153,22 @@ function CierreModule({
         </div>
       )}
 
+      {exito && (
+        <div className="cierre-success" role="alert" style={{ color: 'green', marginBottom: '15px', padding: '10px', background: '#eefaf2', borderRadius: '5px' }}>
+          <Icon name="check" size={16} />
+          <span>{exito}</span>
+        </div>
+      )}
+
       <section className="cierre-summary" aria-label="Resumen del estado de resultados">
         <article className="cierre-summary-card">
           <span className="cierre-summary-label">Total Ingresos</span>
-          <strong className="cierre-summary-value">{formatMoney(data?.resumen.totalIngresos ?? 0)}</strong>
+          <strong className="cierre-summary-value">{formatMoney(totalIngresos)}</strong>
           <small>Cuentas de resultado acreedor</small>
         </article>
         <article className="cierre-summary-card">
           <span className="cierre-summary-label">Total Gastos</span>
-          <strong className="cierre-summary-value">{formatMoney(data?.resumen.totalGastos ?? 0)}</strong>
+          <strong className="cierre-summary-value">{formatMoney(totalGastos)}</strong>
           <small>Costos y gastos del período</small>
         </article>
         <article
@@ -155,18 +181,18 @@ function CierreModule({
       </section>
 
       <div className="cierre-card">
-        {isLoading ? (
+        {isLoading && !movimientos.length ? (
           <div className="cierre-empty">
             <span className="loading-spinner" />
-            Generando cierre...
+            Calculando cierre...
           </div>
-        ) : !data || data.partidas.length === 0 ? (
+        ) : movimientos.length === 0 ? (
           <div className="cierre-empty">
             <span className="cierre-empty-icon">
               <Icon name="closing" size={22} />
             </span>
-            <h2>No hay partidas de cierre en este período</h2>
-            <p>Prueba con otro rango de fechas.</p>
+            <h2>No hay movimientos en este período</h2>
+            <p>No se encontraron ingresos ni gastos para el rango de fechas seleccionado.</p>
           </div>
         ) : (
           <div className="cierre-table-scroll">
@@ -175,20 +201,22 @@ function CierreModule({
                 <tr>
                   <th>Partida</th>
                   <th>Fecha</th>
+                  <th>Código</th>
                   <th>Concepto</th>
-                  <th>Monto</th>
+                  <th className="cierre-amount">Saldo</th>
                 </tr>
               </thead>
               <tbody>
-                {data.partidas.map((partida) => (
-                  <tr key={partida.id}>
-                    <td className="cierre-code">{partida.numero}</td>
-                    <td className="cierre-date">{partida.fecha}</td>
-                    <td className="cierre-concept">{partida.concepto}</td>
+                {movimientos.map((mov) => (
+                  <tr key={`${mov.idPartida}-${mov.codigo}`}>
+                    <td className="cierre-code">{mov.numeroPartida}</td>
+                    <td className="cierre-date">{formatShortDate(mov.fecha)}</td>
+                    <td className="cierre-code">{mov.codigo}</td>
+                    <td className="cierre-concept">{mov.concepto}</td>
                     <td
-                      className={`cierre-amount${partida.monto >= 0 ? ' cierre-amount--positive' : ' cierre-amount--negative'}`}
+                      className={`cierre-amount${mov.saldo >= 0 ? ' cierre-amount--positive' : ' cierre-amount--negative'}`}
                     >
-                      {formatMoney(partida.monto)}
+                      {formatMoney(mov.saldo)}
                     </td>
                   </tr>
                 ))}

@@ -257,11 +257,18 @@ function AccountingApp({
             {!sidebarCollapsed && <span>contin</span>}
           </Link>
           <button
-            aria-label={sidebarCollapsed ? 'Expandir menú' : 'Contraer menú'}
+            type="button"
+            aria-label={mobileMenuOpen ? 'Cerrar menú' : sidebarCollapsed ? 'Expandir menú' : 'Contraer menú'}
             className="sidebar-collapse"
-            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+            onClick={() => {
+              if (mobileMenuOpen) {
+                setMobileMenuOpen(false)
+              } else {
+                setSidebarCollapsed((collapsed) => !collapsed)
+              }
+            }}
           >
-            <Icon name="menu" size={18} />
+            <Icon name={mobileMenuOpen ? 'close' : 'menu'} size={18} />
           </button>
         </div>
 
@@ -314,11 +321,13 @@ function AccountingApp({
       <div className="workspace-main">
         <header className="topbar">
           <button
+            type="button"
             className="mobile-menu-button"
-            aria-label="Abrir menú"
-            onClick={() => setMobileMenuOpen(true)}
+            aria-label={mobileMenuOpen ? 'Cerrar menú' : 'Abrir menú'}
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((open) => !open)}
           >
-            <Icon name="menu" />
+            <Icon name={mobileMenuOpen ? 'close' : 'menu'} />
           </button>
           <div className="topbar-context">
             <span className="topbar-label">Empresa</span>
@@ -377,15 +386,6 @@ function AccountingApp({
               </select>
               <Icon name="chevron" size={16} />
             </label>
-          </div>
-
-          <div className="topbar-right">
-            <button className="notification-button" aria-label="Notificaciones">
-              <Icon name="bell" size={19} />
-            </button>
-            <span className="topbar-divider" />
-            <span className="topbar-user-name">{session.user.nombre}</span>
-            <span className="user-avatar user-avatar--small">{initials(session.user.nombre)}</span>
           </div>
         </header>
 
