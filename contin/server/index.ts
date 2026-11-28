@@ -56,7 +56,15 @@ const loginRateLimit = rateLimit({
 })
 
 const bcryptHashPattern = /^\$2[ab]\$\d{2}\$[./A-Za-z0-9]{53}$/
+
+// Patrón heredado para terceros (DUI con guiones). NO se usa para empresas.
 const nitPattern = /^\d{4}-\d{6}-\d{3}-\d{1}$/
+
+// Patrones para EMPRESA: NIT de 14 dígitos y NRC de 8 dígitos (El Salvador).
+const nitDigitsPattern = /^\d{14}$/
+const nrcDigitsPattern = /^\d{8}$/
+const companySuffixPattern =
+  /(S\.A\.|S\.A\.\s*de\s*C\.V\.|S\.R\.L\.|S\.\s*en\s*C\.|S\.A\.S\.)/i
 
 declare module 'express-serve-static-core' {
   interface Request {
@@ -94,6 +102,18 @@ function parsePositiveId(value: string | string[]): number | null {
   if (typeof value !== 'string') return null
   const id = Number(value)
   return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+function normalizeNit(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const digits = value.replace(/\D/g, '')
+  return nitDigitsPattern.test(digits) ? digits : null
+}
+
+function normalizeNrc(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const digits = value.replace(/\D/g, '')
+  return nrcDigitsPattern.test(digits) ? digits : null
 }
 
 type AccountClassification =
@@ -555,10 +575,11 @@ app.post('/api/companies', authenticate, async (request, response) => {
     inscritoDte?: unknown
     direccion?: unknown
   }
+
   const trimmedName = typeof nombre === 'string' ? nombre.trim() : ''
-  const trimmedNit = typeof nit === 'string' ? nit.trim() : ''
-  const trimmedNrc = typeof nrc === 'string' ? nrc.trim() : ''
   const trimmedDireccion = typeof direccion === 'string' ? direccion.trim() : ''
+  const normalizedNit = normalizeNit(nit)
+  const normalizedNrc = normalizeNrc(nrc)
   const tiposContribuyente: TipoContribuyente[] = [
     'GRAN_CONTRIBUYENTE',
     'MEDIANO',
@@ -570,15 +591,23 @@ app.post('/api/companies', authenticate, async (request, response) => {
   if (
     trimmedName.length === 0 ||
     trimmedName.length > 150 ||
-    (nit !== undefined && nit !== null && typeof nit !== 'string') ||
-    (trimmedNit && !nitPattern.test(trimmedNit)) ||
-    trimmedNrc.length > 20 ||
+    normalizedNit === null ||
+    normalizedNrc === null ||
     trimmedDireccion.length > 200 ||
     !tiposContribuyente.includes(tipo as TipoContribuyente) ||
     (inscritoDte !== undefined && typeof inscritoDte !== 'boolean')
   ) {
-    response.status(400).json({ message: 'Revisa el nombre, NIT, NRC y tipo de contribuyente de la empresa.' })
+    response.status(400).json({
+      message:
+        'Revisa el nombre, el NIT (14 dígitos), el NRC (8 dígitos) y el tipo de contribuyente de la empresa.',
+    })
     return
+  }
+
+  if (!companySuffixPattern.test(trimmedName)) {
+    console.warn(
+      `El nombre de la empresa "${trimmedName}" no incluye un sufijo societario (S.A. de C.V., S.R.L., etc.). Verifica que cumpla con el Código de Comercio.`,
+    )
   }
 
   try {
@@ -587,8 +616,8 @@ app.post('/api/companies', authenticate, async (request, response) => {
       .request()
       .input('id_usuario', sql.Int, request.authenticatedUserId!)
       .input('nombre', sql.VarChar(150), trimmedName)
-      .input('nit', sql.VarChar(20), trimmedNit || null)
-      .input('nrc', sql.VarChar(20), trimmedNrc || null)
+      .input('nit', sql.VarChar(20), normalizedNit)
+      .input('nrc', sql.VarChar(20), normalizedNrc)
       .input('direccion', sql.VarChar(200), trimmedDireccion || null)
       .input('tipo_contribuyente', sql.VarChar(20), tipo)
       .input('inscrito_dte', sql.Bit, inscritoDte === true)
@@ -3192,80 +3221,26 @@ app.get(
            numero_partida,
            fecha,
            concepto,
-           CASE
-             WHEN clasificacion = 'INGRESO' OR LEFT(codigo, 1) = '5' THEN 'INGRESO'
-             WHEN clasificacion IN ('GASTO', 'COSTO') OR LEFT(codigo, 1) IN ('4', '6') THEN 'GASTO'
-           END AS grupo,
+           clasificacion,
+           codigo,
            naturaleza,
-           debe,
-           haber
+           CAST(CASE WHEN naturaleza = 'DEUDORA' THEN debe - haber ELSE haber - debe END AS DECIMAL(12,2)) AS saldo
          FROM Base
-       )`
+       )
+       SELECT
+         id_partida AS idPartida,
+         numero_partida AS numeroPartida,
+         fecha,
+         concepto,
+         clasificacion,
+         codigo,
+         naturaleza,
+         saldo
+       FROM Resultado
+       ORDER BY fecha, numero_partida, codigo`
 
-      type ResumenRow = {
-        totalIngresos: number | string | null
-        totalGastos: number | string | null
-      }
-      type PartidaRow = {
-        id: number | string
-        numero: number | string
-        fecha: string
-        concepto: string
-        monto: number | string
-      }
-
-      const resumenResult = await buildRequest().query<ResumenRow>(
-        `${resultadoCte}
-         SELECT
-           CAST(SUM(CASE WHEN grupo = 'INGRESO' THEN saldo ELSE 0 END) AS DECIMAL(12,2)) AS totalIngresos,
-           CAST(SUM(CASE WHEN grupo = 'GASTO' THEN saldo ELSE 0 END) AS DECIMAL(12,2)) AS totalGastos
-         FROM (
-           SELECT
-             grupo,
-             SUM(CASE WHEN naturaleza = 'ACREEDORA' THEN haber - debe ELSE debe - haber END) AS saldo
-           FROM Resultado
-           GROUP BY grupo, naturaleza
-         ) Saldos`,
-      )
-
-      const partidasResult = await buildRequest().query<PartidaRow>(
-        `${resultadoCte}
-         SELECT
-           id_partida AS id,
-           numero_partida AS numero,
-           fecha,
-           concepto,
-           CAST(SUM(
-             CASE
-               WHEN grupo = 'INGRESO' THEN haber - debe
-               ELSE -(debe - haber)
-             END
-           ) AS DECIMAL(12,2)) AS monto
-         FROM Resultado
-         GROUP BY id_partida, numero_partida, fecha, concepto
-         ORDER BY fecha, numero_partida`,
-      )
-
-      const round = (value: number) => Math.round(value * 100) / 100
-      const resumenRow = resumenResult.recordset[0]
-      const totalIngresos = round(Number(resumenRow?.totalIngresos ?? 0))
-      const totalGastos = round(Number(resumenRow?.totalGastos ?? 0))
-      const partidas = partidasResult.recordset.map((row) => ({
-        id: Number(row.id),
-        numero: Number(row.numero),
-        fecha: row.fecha,
-        concepto: row.concepto,
-        monto: round(Number(row.monto)),
-      }))
-
-      response.json({
-        resumen: {
-          totalIngresos,
-          totalGastos,
-          utilidadPerdida: round(totalIngresos - totalGastos),
-        },
-        partidas,
-      })
+      const result = await buildRequest().query(resultadoCte)
+      response.json({ movimientos: result.recordset })
     } catch (error) {
       console.error('Error al consultar partidas de cierre:', error)
       response.status(500).json({ message: 'No fue posible consultar las partidas de cierre.' })
@@ -3273,11 +3248,7 @@ app.get(
   },
 )
 
-/* ============================================================
-   START
-   ============================================================ */
-
-const port = Number(process.env.PORT ?? 3001)
+const port = Number(process.env.PORT ?? 3000)
 app.listen(port, () => {
-  console.log(`API lista en http://localhost:${port}`)
+  console.info(`API contable escuchando en el puerto ${port}`)
 })

@@ -720,21 +720,46 @@ function NewCompany({
   onCancel: () => void
 }) {
   const [name, setName] = useState('')
-  const [nit, setNit] = useState('')
-  const [nrc, setNrc] = useState('')
+  const [nitDigits, setNitDigits] = useState('')
+  const [nrcDigits, setNrcDigits] = useState('')
   const [tipoContribuyente, setTipoContribuyente] = useState<TipoContribuyente>('PEQUENO')
   const [inscritoDte, setInscritoDte] = useState(false)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const nitPattern = /^\d{4}-\d{6}-\d{3}-\d{1}$/
-  const nitValido = nit.trim() === '' || nitPattern.test(nit.trim())
+  const nitDigitsPattern = /^\d{14}$/
+  const nrcDigitsPattern = /^\d{8}$/
+  const companySuffixPattern =
+    /(S\.A\.|S\.A\.\s*de\s*C\.V\.|S\.R\.L\.|S\.\s*en\s*C\.|S\.A\.S\.)/i
+
+  const nitValido = nitDigitsPattern.test(nitDigits)
+  const nrcValido = nrcDigitsPattern.test(nrcDigits)
+  const nombreConSufijo = companySuffixPattern.test(name.trim())
+
+  function formatNit(digits: string): string {
+    if (digits.length !== 14) return digits
+    return `${digits.slice(0, 4)}-${digits.slice(4, 10)}-${digits.slice(10, 13)}-${digits.slice(13)}`
+  }
+
+  function handleNitChange(value: string) {
+    const digits = value.replace(/\D/g, '').slice(0, 14)
+    setNitDigits(digits)
+  }
+
+  function handleNrcChange(value: string) {
+    const digits = value.replace(/\D/g, '').slice(0, 8)
+    setNrcDigits(digits)
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     if (!nitValido) {
-      setError('El NIT debe tener el formato ####-######-###-#.')
+      setError('El NIT debe tener 14 dígitos (puedes escribirlo con o sin guiones).')
+      return
+    }
+    if (!nrcValido) {
+      setError('El NRC debe tener 8 dígitos numéricos, sin guiones.')
       return
     }
     setSubmitting(true)
@@ -743,8 +768,8 @@ function NewCompany({
         method: 'POST',
         body: JSON.stringify({
           nombre: name.trim(),
-          nit: nit.trim() || null,
-          nrc: nrc.trim() || null,
+          nit: nitDigits,
+          nrc: nrcDigits,
           tipoContribuyente,
           inscritoDte,
         }),
@@ -789,33 +814,48 @@ function NewCompany({
           placeholder="Ej. Mi Empresa, S.A. de C.V."
           required
         />
+        {name.trim().length > 0 && !nombreConSufijo && (
+          <p className="form-hint" role="note">
+            El nombre no incluye un tipo de sociedad (S.A. de C.V., S.R.L., etc.). Según el
+            Código de Comercio, el nombre registrado debe incluir el sufijo societario.
+          </p>
+        )}
 
         <label htmlFor="company-nit">
-          NIT <span className="optional-label">Opcional</span>
+          NIT <span aria-hidden="true">*</span>
         </label>
         <input
           id="company-nit"
-          value={nit}
-          onChange={(event) => setNit(event.target.value)}
-          maxLength={20}
+          value={formatNit(nitDigits)}
+          onChange={(event) => handleNitChange(event.target.value)}
+          maxLength={17}
+          inputMode="numeric"
           placeholder="####-######-###-#"
+          required
         />
-        {!nitValido && (
+        {nitDigits.length > 0 && !nitValido && (
           <p className="form-error" role="alert">
-            El NIT debe tener el formato ####-######-###-#.
+            El NIT debe tener 14 dígitos. Se muestra con guiones automáticamente.
           </p>
         )}
 
         <label htmlFor="company-nrc">
-          NRC <span className="optional-label">Opcional</span>
+          NRC <span aria-hidden="true">*</span>
         </label>
         <input
           id="company-nrc"
-          value={nrc}
-          onChange={(event) => setNrc(event.target.value)}
-          maxLength={20}
-          placeholder="Número de registro de contribuyente"
+          value={nrcDigits}
+          onChange={(event) => handleNrcChange(event.target.value)}
+          maxLength={8}
+          inputMode="numeric"
+          placeholder="########"
+          required
         />
+        {nrcDigits.length > 0 && !nrcValido && (
+          <p className="form-error" role="alert">
+            El NRC debe tener 8 dígitos numéricos, sin guiones.
+          </p>
+        )}
 
         <label htmlFor="company-tipo">
           Tipo de contribuyente <span aria-hidden="true">*</span>
