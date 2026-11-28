@@ -1075,6 +1075,10 @@
         break-inside: avoid;
         page-break-inside: avoid;
     }
+
+    .journal-concept-row button {
+        display: none !important;
+    }
 }
 
 .journal-date-input {

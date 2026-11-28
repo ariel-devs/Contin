@@ -120,6 +120,12 @@ function cents(value: string): number | null {
   const [whole, fraction = ''] = value.split('.')
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
 }
+function isEntryAnulada(entry: JournalEntry): boolean {
+  const raw = entry as Record<string, unknown>
+  if (raw.anulada === true) return true
+  const estado = String(raw.estado ?? raw.status ?? '').trim().toUpperCase()
+  return estado === 'ANULADA' || estado === 'ANULADO'
+}
 
 function sanitizeAmount(value: string): string {
   const cleaned = value.replace(/[^\d.]/g, '')
@@ -212,6 +218,8 @@ function buildPages(
       pageEntries.push(entries[index])
       index += 1
     }
+
+    if (isEntryAnulada(entry)) return totals
 
     const pageTotals = pageEntries.reduce(
       (totals, entry) => {
@@ -598,32 +606,6 @@ function JournalModule({
         </div>
       )}
 
-      {journal && journal.entries.length > 0 && (
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '15px', padding: '10px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-          <span style={{ fontSize: '12px', fontWeight: 'bold', width: '100%', color: '#475569' }}>Acciones Rápidas (Anular partidas):</span>
-          {journal.entries.map((entry) => (
-            entry.estado === 'CONTABILIZADA' && (
-              <button
-                key={entry.id}
-                onClick={() => setAnularEntry(entry)}
-                style={{
-                  padding: '6px 12px',
-                  background: '#fff',
-                  border: '1px solid #fca5a5',
-                  borderRadius: '6px',
-                  color: '#b91c1c',
-                  fontSize: '11px',
-                  cursor: 'pointer',
-                  fontWeight: 600
-                }}
-              >
-                Anular Partida N.º {entry.numero}
-              </button>
-            )
-          ))}
-        </div>
-      )}
-
       {isLoading ? (
         <div className="journal-loading" role="status">
           <span className="loading-spinner" />
@@ -882,7 +864,7 @@ function JournalSheet({
                 <td />
                 <td colSpan={5}>
                   PARTIDA N.º {entry.numero}
-                  {entry.estado === 'ANULADA' && (
+                  {isEntryAnulada(entry) && (
                     <span
                       style={{
                         marginLeft: '8px',
@@ -912,8 +894,8 @@ function JournalSheet({
                       <span
                         className="journal-account-name"
                         style={{
-                          opacity: entry.estado === 'ANULADA' ? 0.5 : 1,
-                          textDecoration: entry.estado === 'ANULADA' ? 'line-through' : 'none'
+                          opacity: isEntryAnulada(entry) ? 0.5 : 1,
+                          textDecoration: isEntryAnulada(entry) ? 'line-through' : 'none',
                         }}
                       >
                         <span className="journal-account-code">{line.codigo}</span>
@@ -939,7 +921,7 @@ function JournalSheet({
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span>Concepto: {entry.concepto}</span>
 
-                    {!measure && entry.estado === 'CONTABILIZADA' && (
+                    {!measure && !isEntryAnulada(entry) && (
                       <button
                         type="button"
                         onClick={() => onAnular(entry)}
@@ -1135,6 +1117,103 @@ function AnularPartidaModal({
           </footer>
         </form>
       </section>
+    </div>
+  )
+}
+
+function adjustCents(value: string, delta: number): string {
+  const current = cents(value) ?? 0
+  const next = Math.max(0, current + delta)
+  if (next === 0) return ''
+  return (next / 100).toFixed(2)
+}
+
+function CentAmountInput({
+  value,
+  onChange,
+  upLabel,
+  downLabel,
+  placeholder = '0.00',
+}: {
+  value: string
+  onChange: (nextValue: string) => void
+  upLabel: string
+  downLabel: string
+  placeholder?: string
+}) {
+  const latestValue = useRef(value)
+  const latestOnChange = useRef(onChange)
+  const holdTimeout = useRef<number | null>(null)
+  const holdInterval = useRef<number | null>(null)
+
+  latestValue.current = value
+  latestOnChange.current = onChange
+
+  const stopHold = () => {
+    if (holdTimeout.current !== null) {
+      window.clearTimeout(holdTimeout.current)
+      holdTimeout.current = null
+    }
+    if (holdInterval.current !== null) {
+      window.clearInterval(holdInterval.current)
+      holdInterval.current = null
+    }
+  }
+
+  useEffect(() => stopHold, [])
+
+  const startHold = (delta: number) => {
+    stopHold()
+    latestOnChange.current(adjustCents(latestValue.current, delta))
+    holdTimeout.current = window.setTimeout(() => {
+      holdInterval.current = window.setInterval(() => {
+        latestOnChange.current(adjustCents(latestValue.current, delta))
+      }, 65)
+    }, 320)
+  }
+
+  return (
+    <div className="journal-amount-stepper">
+      <input
+        type="text"
+        inputMode="decimal"
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => onChange(sanitizeAmount(event.target.value))}
+      />
+      <div className="journal-amount-stepper-btns">
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={upLabel}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return
+            event.preventDefault()
+            startHold(1)
+          }}
+          onPointerUp={stopHold}
+          onPointerLeave={stopHold}
+          onPointerCancel={stopHold}
+        >
+          ▲
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={downLabel}
+          disabled={(cents(value) ?? 0) === 0}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return
+            event.preventDefault()
+            startHold(-1)
+          }}
+          onPointerUp={stopHold}
+          onPointerLeave={stopHold}
+          onPointerCancel={stopHold}
+        >
+          ▼
+        </button>
+      </div>
     </div>
   )
 }
@@ -1649,34 +1728,31 @@ function NewEntryForm({
                   </label>
                   <label>
                     <span className="visually-hidden">Debe del movimiento {index + 1}</span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="0.00"
+                    <CentAmountInput
                       value={line.debe}
-                      onChange={(event) => {
-                        const value = sanitizeAmount(event.target.value)
+                      upLabel={`Subir 1 centavo en Debe movimiento ${index + 1}`}
+                      downLabel={`Bajar 1 centavo en Debe movimiento ${index + 1}`}
+                      onChange={(value) =>
                         updateLine(line.key, {
                           debe: value,
                           ...(value && Number(value) > 0 ? { haber: '0' } : {}),
                         })
-                      }}
+                      }
                     />
                   </label>
+
                   <label>
                     <span className="visually-hidden">Haber del movimiento {index + 1}</span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="0.00"
+                    <CentAmountInput
                       value={line.haber}
-                      onChange={(event) => {
-                        const value = sanitizeAmount(event.target.value)
+                      upLabel={`Subir 1 centavo en Haber movimiento ${index + 1}`}
+                      downLabel={`Bajar 1 centavo en Haber movimiento ${index + 1}`}
+                      onChange={(value) =>
                         updateLine(line.key, {
                           haber: value,
                           ...(value && Number(value) > 0 ? { debe: '0' } : {}),
                         })
-                      }}
+                      }
                     />
                   </label>
                   <button
@@ -1725,7 +1801,7 @@ function NewEntryForm({
                 {isBalanced && autoIvaValid
                   ? 'Partida cuadrada'
                   : !isBalanced
-                    ? `Diferencia: ${displayMoney(Math.abs(difference) / 100)}`
+                    ? `Falta ${displayMoney(Math.abs(difference) / 100)} en ${difference > 0 ? 'Haber' : 'Debe'}`
                     : 'Completa los datos de IVA'}
               </span>
             </div>
