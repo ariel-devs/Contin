@@ -3201,10 +3201,6 @@ app.get(
    CIERRE CONTABLE (POST)
    ============================================================ */
 
-/* ============================================================
-   CIERRE CONTABLE (POST)
-   ============================================================ */
-
 app.post(
   '/api/companies/:companyId/books/:bookId/cierre',
   authenticate,

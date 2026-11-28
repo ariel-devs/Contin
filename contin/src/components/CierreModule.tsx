@@ -228,5 +228,4 @@ function CierreModule({
     </section>
   )
 }
-
 export default CierreModule
