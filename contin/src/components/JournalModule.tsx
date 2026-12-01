@@ -104,7 +104,7 @@ function isoDate(value: string) {
 }
 
 function displayDate(value: string) {
-  return formatDate(value)
+  return formatShortDate(value)
 }
 
 function displayShortDate(value: string) {

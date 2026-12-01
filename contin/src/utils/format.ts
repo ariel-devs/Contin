@@ -38,7 +38,7 @@ export function formatShortDate(value: string | null | undefined): string {
   return new Intl.DateTimeFormat('es-SV', {
     day: '2-digit',
     month: '2-digit',
-    year: '2-digit',
+    year: 'numeric',
   }).format(date)
 }
 

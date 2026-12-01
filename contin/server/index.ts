@@ -303,10 +303,12 @@ function parseTerceroDraft(value: unknown): TerceroDraft | null {
   const direccion = typeof body.direccion === 'string' ? body.direccion.trim() : ''
   const correo = typeof body.correo === 'string' ? body.correo.trim() : ''
   const telefono = typeof body.telefono === 'string' ? body.telefono.trim() : ''
+  const nombreRazonSocialPattern = /^[A-Za-zÁÉÍÓÚÑáéíóúñÜü\s.,&'-]+$/
 
   if (
     nombre.length < 3 ||
     nombre.length > 200 ||
+    !nombreRazonSocialPattern.test(nombre) ||
     typeof body.tipo !== 'string' ||
     !tipos.includes(body.tipo as (typeof tipos)[number]) ||
     typeof body.tipoContribuyente !== 'string' ||

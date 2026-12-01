@@ -305,45 +305,6 @@
   border-left: 1px solid #e9edf2;
 }
 
-.topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  margin-left: auto;
-}
-
-.notification-button {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  place-items: center;
-  border: 1px solid #e8edf2;
-  border-radius: 8px;
-  color: #657387;
-  background: #fff;
-}
-
-.notification-button:hover {
-  color: var(--color-navy);
-  background: #f6f8fa;
-}
-
-.topbar-divider {
-  width: 1px;
-  height: 28px;
-  background: #e8edf2;
-}
-
-.topbar-user-name {
-  max-width: 150px;
-  overflow: hidden;
-  color: #506075;
-  font-size: 11px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .user-avatar--small {
   width: 32px;
   height: 32px;
@@ -1171,19 +1132,7 @@
     font-size: 8px;
   }
 
-  .topbar-right {
-    gap: 8px;
-  }
 
-  .notification-button {
-    width: 32px;
-    height: 32px;
-  }
-
-  .topbar-divider,
-  .topbar-user-name {
-    display: none;
-  }
 
   .page-content {
     padding: 26px 17px 36px;

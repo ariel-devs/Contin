@@ -4,7 +4,7 @@ import {
   type LibroMayorData,
 } from '../services/accountingApi'
 import type { Book, Company, LoginSession } from '../types/accounting'
-import { formatDate, formatMoney } from '../utils/format'
+import { formatMoney, formatShortDate } from '../utils/format'
 import { Icon } from './Icon'
 import './MayorModule.css'
 
@@ -138,7 +138,7 @@ function MayorModule({
 
       {data && !error && (
         <p className="mayor-period">
-          Período: {formatDate(data.fechaInicio)} — {formatDate(data.fechaFin)}
+          Período: {formatShortDate(data.fechaInicio)} — {formatShortDate(data.fechaFin)}
         </p>
       )}
 
