@@ -10,8 +10,12 @@
   NO EJECUTAR sin revisión. Ejecutar en ventana controlada con backup de DB.
 */
 
+USE [SistemaContableDB];
+GO
+
 SET XACT_ABORT ON;
-BEGIN TRANSACTION;
+BEGIN TRY
+  BEGIN TRANSACTION;
 
   -- 1) Backup lógico (temp table, visible en la sesión; para rollback post-COMMIT usar backup DB)
   SELECT *
@@ -64,7 +68,12 @@ BEGIN TRANSACTION;
   ON TERCERO (id_empresa, nit)
   WHERE nit IS NOT NULL;
 
-COMMIT TRANSACTION;
+  COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+  IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+  THROW;
+END CATCH;
 GO
 
 /*
