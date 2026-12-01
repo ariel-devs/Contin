@@ -84,6 +84,7 @@ function CierreModule({
 
       await apiRequest(session, `/api/companies/${company.id}/books/${book.id}/cierre`, {
         method: 'POST',
+        body: JSON.stringify({ fechaInicio: desde, fechaFin: hasta }),
       })
 
       setExito('¡Partida de cierre generada y contabilizada correctamente!')

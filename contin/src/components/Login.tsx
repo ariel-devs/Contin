@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import './Login.css'
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const EMAIL_MAX_LENGTH = 150
+
 type AuthenticatedUser = {
   id: number
   nombre: string
@@ -43,13 +46,32 @@ function Login({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
+
+    const correo = email.trim()
+    if (!correo) {
+      setError('Ingresa tu correo electrónico.')
+      return
+    }
+    if (correo.length > EMAIL_MAX_LENGTH) {
+      setError('El correo no puede exceder 150 caracteres.')
+      return
+    }
+    if (!EMAIL_PATTERN.test(correo)) {
+      setError('Ingresa un correo electrónico válido.')
+      return
+    }
+    if (!password) {
+      setError('Ingresa tu contraseña.')
+      return
+    }
+
     setIsSubmitting(true)
 
     try {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ correo: email, contrasena: password }),
+        body: JSON.stringify({ correo, contrasena: password }),
       })
 
       if (!response.ok) {
@@ -229,6 +251,7 @@ function Login({
                     type="email"
                     autoComplete="email"
                     placeholder="nombre@empresa.com"
+                    maxLength={EMAIL_MAX_LENGTH}
                     value={email}
                     onChange={(event) => {
                       setEmail(event.target.value)

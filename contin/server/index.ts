@@ -60,7 +60,7 @@ const bcryptHashPattern = /^\$2[ab]\$\d{2}\$[./A-Za-z0-9]{53}$/
 // Patrón heredado para terceros (DUI con guiones). NO se usa para empresas.
 const nitPattern = /^\d{4}-\d{6}-\d{3}-\d{1}$/
 const nrcPattern = /^\d{6}-\d{1}$/
-const telefonoPattern = /^\d{4}-\d{4}$|^\d{4}-\d{3}-\d{4}$/
+const telefonoPattern = /^\d{8}$/
 
 // Patrones para EMPRESA: NIT de 14 dígitos y NRC de 8 dígitos (El Salvador).
 const nitDigitsPattern = /^\d{14}$/
@@ -508,15 +508,27 @@ app.post('/api/auth/login', loginRateLimit, async (request, response) => {
     contrasena?: unknown
   }
 
-  if (
-    typeof correo !== 'string' ||
-    typeof contrasena !== 'string' ||
-    correo.trim().length === 0 ||
-    correo.length > 150 ||
-    contrasena.length === 0 ||
-    contrasena.length > 1024
-  ) {
-    response.status(400).json({ message: 'Ingresa un correo y contraseña válidos.' })
+  if (typeof correo !== 'string' || correo.trim().length === 0) {
+    response.status(400).json({ message: 'Ingresa tu correo electrónico.' })
+    return
+  }
+
+  const correoNormalizado = correo.trim()
+  if (correoNormalizado.length > 150) {
+    response.status(400).json({ message: 'El correo no puede exceder 150 caracteres.' })
+    return
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correoNormalizado)) {
+    response.status(400).json({ message: 'Ingresa un correo electrónico válido.' })
+    return
+  }
+
+  if (typeof contrasena !== 'string' || contrasena.length === 0) {
+    response.status(400).json({ message: 'Ingresa tu contraseña.' })
+    return
+  }
+  if (contrasena.length > 1024) {
+    response.status(400).json({ message: 'La contraseña no puede exceder 1024 caracteres.' })
     return
   }
 
@@ -524,7 +536,7 @@ app.post('/api/auth/login', loginRateLimit, async (request, response) => {
     const connection = await database.connect()
     const result = await connection
       .request()
-      .input('correo', sql.VarChar(150), correo.trim())
+      .input('correo', sql.VarChar(150), correoNormalizado)
       .query<{
         id_usuario: number
         nombre: string
@@ -1059,12 +1071,42 @@ app.post(
   authenticate,
   async (request, response) => {
     const companyId = parsePositiveId(request.params.companyId)
+    if (companyId === null) {
+      response.status(400).json({ message: 'La empresa seleccionada no es válida.' })
+      return
+    }
+
     const draft = parseDteDraft(request.body)
-    if (companyId === null || draft === null) {
+    if (draft === null) {
       response.status(400).json({
         message:
           'Revisa los datos del DTE. El número de control debe ser DTE-XX-XXXXXXXX-XXXXXXXXXXXXXXX y el código de generación debe ser un UUID válido.',
       })
+      return
+    }
+
+    // El receptor (tercero) es obligatorio
+    if (draft.idTercero === null) {
+      response.status(400).json({ message: 'Selecciona el tercero (receptor).' })
+      return
+    }
+
+    // La fecha de emisión no puede ser futura ni mayor a 30 días atrás
+    const hoyDte = new Date().toISOString().slice(0, 10)
+    if (draft.fechaEmision > hoyDte) {
+      response.status(400).json({ message: 'La fecha de emisión no puede ser futura.' })
+      return
+    }
+    const limiteDte = new Date()
+    limiteDte.setUTCDate(limiteDte.getUTCDate() - 30)
+    if (draft.fechaEmision < limiteDte.toISOString().slice(0, 10)) {
+      response.status(400).json({ message: 'La fecha de emisión no puede ser mayor a 30 días atrás.' })
+      return
+    }
+
+    // El monto total debe ser mayor a 0 (los decimales ya los valida parseCents)
+    if (Number(draft.total) <= 0) {
+      response.status(400).json({ message: 'El total debe ser mayor a 0.' })
       return
     }
 
@@ -3451,9 +3493,12 @@ app.post(
   async (request, response) => {
     const companyId = parsePositiveId(request.params.companyId)
     const bookId = parsePositiveId(request.params.bookId)
+    const body = request.body as { fechaInicio?: unknown; fechaFin?: unknown } | undefined
+    const fechaInicio = parseIsoDate(body?.fechaInicio)
+    const fechaFin = parseIsoDate(body?.fechaFin)
 
-    if (companyId === null || bookId === null) {
-      response.status(400).json({ message: 'La empresa o el período seleccionado no son válidos.' })
+    if (companyId === null || bookId === null || !fechaInicio || !fechaFin || fechaInicio > fechaFin) {
+      response.status(400).json({ message: 'La empresa, el período o el rango de fechas no son válidos.' })
       return
     }
 
@@ -3516,6 +3561,8 @@ app.post(
           .request()
           .input('id_libro', sql.Int, bookId)
           .input('id_empresa', sql.Int, companyId)
+          .input('fecha_inicio', sql.Date, fechaInicio)
+          .input('fecha_fin', sql.Date, fechaFin)
           .query<{
             cuentaId: number
             tipoCuenta: 'PREDETERMINADA' | 'PERSONALIZADA'
@@ -3531,9 +3578,10 @@ app.post(
                LEFT JOIN CUENTA_PERSONALIZADA CC
                  ON CC.id_cuenta = M.id_cuenta_personalizada
                 AND CC.id_empresa = @id_empresa
-               WHERE P.id_libro = @id_libro
-                 AND P.estado = 'CONTABILIZADA'
-                 AND (
+                WHERE P.id_libro = @id_libro
+                  AND P.estado = 'CONTABILIZADA'
+                  AND P.fecha BETWEEN @fecha_inicio AND @fecha_fin
+                  AND (
                    COALESCE(CP.clasificacion, CC.clasificacion) IN ('INGRESO', 'GASTO', 'COSTO', 'INGRESOS', 'GASTOS', 'COSTOS')
                    OR LEFT(COALESCE(CP.codigo, CC.codigo), 1) IN ('4', '5')
                  )

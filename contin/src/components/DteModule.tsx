@@ -145,6 +145,27 @@ function buildNumeroControl(
   return `DTE-${codigo}-${est}-${corr}`
 }
 
+const MAX_DTE_AGE_DAYS = 30
+
+function utcTodayIso(): string {
+  return new Date().toISOString().slice(0, 10)
+}
+
+function dteMinIso(): string {
+  const limite = new Date()
+  limite.setUTCDate(limite.getUTCDate() - MAX_DTE_AGE_DAYS)
+  return limite.toISOString().slice(0, 10)
+}
+
+function fechaEmisionError(value: string): string {
+  if (!value) return 'La fecha de emisión es obligatoria.'
+  if (value > utcTodayIso()) return 'La fecha de emisión no puede ser futura.'
+  if (value < dteMinIso()) {
+    return 'La fecha de emisión no puede ser mayor a 30 días atrás.'
+  }
+  return ''
+}
+
 function DteModule({
   session,
   company,
@@ -234,7 +255,6 @@ function DteModule({
     draft.correlativo.trim().length > 0 && /^\d{1,15}$/.test(draft.correlativo.trim())
   const codigoGeneracionValido = esCodigoGeneracionValido(draft.codigoGeneracion)
   const selloValido = !draft.selloRecepcion || esSelloValido(draft.selloRecepcion)
-  const fechaValida = Boolean(draft.fechaEmision)
 
   const montosValidos = useMemo(() => {
     const gravado = parseMonto(draft.montoGravado)
@@ -276,17 +296,19 @@ function DteModule({
       touched.selloRecepcion && draft.selloRecepcion && !selloValido
         ? 'El sello de recepción debe tener 40 caracteres alfanuméricos.'
         : '',
-    fechaEmision: touched.fechaEmision && !fechaValida
-      ? 'La fecha de emisión es obligatoria.'
-      : '',
+    fechaEmision: touched.fechaEmision ? fechaEmisionError(draft.fechaEmision) : '',
+    idTercero:
+      touched.idTercero && !draft.idTercero ? 'Selecciona el tercero (receptor).' : '',
     montoGravado:
       touched.montoGravado && draft.montoGravado && parseMonto(draft.montoGravado) < 0
         ? 'El monto no puede ser negativo.'
         : '',
     total:
-      touched.total && draft.total && !montosValidos
-        ? 'El total no coincide con gravado + exento + IVA.'
-        : '',
+      touched.total && draft.total && parseMonto(draft.total) <= 0
+        ? 'El total debe ser mayor a 0.'
+        : touched.total && draft.total && !montosValidos
+          ? 'El total no coincide con gravado + exento + IVA.'
+          : '',
   }
 
   function markTouched(field: string) {
@@ -354,11 +376,21 @@ function DteModule({
     if (duplicadoCodigoGeneracion) {
       return `Ya existe un DTE con ese código de generación: «${duplicadoCodigoGeneracion.codigoGeneracion}».`
     }
-    if (!draft.fechaEmision) {
-      return 'La fecha de emisión es obligatoria.'
+    if (!draft.idTercero) {
+      return 'Selecciona el tercero (receptor).'
+    }
+    const fechaError = fechaEmisionError(draft.fechaEmision)
+    if (fechaError) {
+      return fechaError
     }
     if (draft.selloRecepcion && !selloValido) {
       return 'El sello de recepción debe tener 40 caracteres alfanuméricos.'
+    }
+    if (!draft.total.trim()) {
+      return 'El total es obligatorio.'
+    }
+    if (parseMonto(draft.total) <= 0) {
+      return 'El total debe ser mayor a 0.'
     }
     if (!montosValidos) {
       return 'El total no coincide con gravado + exento + IVA.'
@@ -375,6 +407,7 @@ function DteModule({
       codigoGeneracion: true,
       selloRecepcion: true,
       fechaEmision: true,
+      idTercero: true,
       montoGravado: true,
       total: true,
     })
@@ -654,6 +687,8 @@ function DteModule({
                 <input
                   type="date"
                   value={draft.fechaEmision}
+                  min={dteMinIso()}
+                  max={utcTodayIso()}
                   onChange={(event) =>
                     setDraft({ ...draft, fechaEmision: event.target.value })
                   }
@@ -757,12 +792,16 @@ function DteModule({
               </label>
 
               <label className="dte-form-full">
-                Tercero (proveedor o cliente)
+                Tercero (receptor) <span aria-hidden="true">*</span>
                 <select
                   value={draft.idTercero}
                   onChange={(event) => setDraft({ ...draft, idTercero: event.target.value })}
+                  onBlur={() => markTouched('idTercero')}
+                  aria-invalid={Boolean(fieldErrors.idTercero)}
                 >
-                  <option value="">— Sin tercero asociado —</option>
+                  <option value="" disabled>
+                    Selecciona un tercero…
+                  </option>
                   {terceros.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.nombre}
@@ -770,9 +809,9 @@ function DteModule({
                     </option>
                   ))}
                 </select>
-                <small>
-                  Si el tercero no está en la lista, puedes registrarlo primero en{' '}
-                  <strong>Terceros</strong>.
+                <small className={fieldErrors.idTercero ? 'dte-field-error' : undefined}>
+                  {fieldErrors.idTercero ||
+                    'El receptor es obligatorio. Si no está en la lista, regístralo en Terceros.'}
                 </small>
               </label>
 

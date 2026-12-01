@@ -28,17 +28,18 @@ const emptyDraft: TerceroDraft = {
 
 const nitPattern = /^\d{4}-\d{6}-\d{3}-\d{1}$/
 const nrcPattern = /^\d{6}-\d{1}$/
-const telefonoPattern = /^\d{4}-\d{4}$|^\d{4}-\d{3}-\d{4}$/
+const telefonoPattern = /^\d{8}$/
 const correoPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const nombreRazonSocialPattern = /^[A-Za-zÁÉÍÓÚÑáéíóúñÜü\s.,&'-]+$/
 
 function esNombreValido(nombre: string): boolean {
   const trimmed = nombre.trim()
-  if (trimmed.length < 3) return false
-  // Debe iniciar con letra (no número, no símbolo)
-  if (!/^[a-zA-ZáéíóúÁÉÍÓÚñÑ]/.test(trimmed)) return false
-  // Debe contener al menos una letra en todo el texto
-  if (!/[a-zA-ZáéíóúÁÉÍÓÚñÑ]/.test(trimmed)) return false
-  return true
+  return (
+    trimmed.length >= 3 &&
+    trimmed.length <= 200 &&
+    nombreRazonSocialPattern.test(trimmed) &&
+    /^[A-Za-zÁÉÍÓÚÑáéíóúñÜü]/.test(trimmed)
+  )
 }
 
 function formatNitInput(value: string): string {
@@ -60,12 +61,7 @@ function formatNrcInput(value: string): string {
 }
 
 function formatTelefonoInput(value: string): string {
-  const digits = value.replace(/\D/g, '').slice(0, 11)
-  if (digits.length <= 4) return digits
-  if (digits.length <= 8) {
-    return `${digits.slice(0, 4)}-${digits.slice(4)}`
-  }
-  return `${digits.slice(0, 4)}-${digits.slice(4, 7)}-${digits.slice(7)}`
+  return value.replace(/\D/g, '').slice(0, 8)
 }
 
 const tipoContribuyenteLabel: Record<TipoContribuyente, string> = {
@@ -172,9 +168,11 @@ function TercerosModule({
     nombre:
       touched.nombre && draft.nombre.length === 0
         ? 'La razón social es obligatoria.'
-        : touched.nombre && !nombreValido
-          ? 'La razón social debe iniciar con letra, tener al menos 3 caracteres y no ser solo números.'
-          : '',
+        : touched.nombre && draft.nombre.trim().length > 200
+          ? 'La razón social admite hasta 200 caracteres.'
+          : touched.nombre && !nombreValido
+            ? 'La razón social debe iniciar con letra, tener entre 3 y 200 caracteres y no contener números.'
+            : '',
     nit:
       touched.nit && nitRequerido && !draft.nit.trim()
         ? 'El NIT es obligatorio para contribuyentes.'
@@ -193,7 +191,7 @@ function TercerosModule({
         : '',
     telefono:
       touched.telefono && draft.telefono.length > 0 && !telefonoValido
-        ? 'El teléfono debe tener el formato ####-#### o ####-###-####.'
+        ? 'El teléfono debe tener 8 dígitos.'
         : '',
   }
 
@@ -235,7 +233,7 @@ function TercerosModule({
 
   function validateDraft(): string | null {
     if (!nombreValido) {
-      return 'La razón social o nombre debe iniciar con letra, tener al menos 3 caracteres e incluir letras (no solo números).'
+      return 'La razón social o nombre debe iniciar con letra, tener entre 3 y 200 caracteres y no contener números.'
     }
     if (nitRequerido && !draft.nit.trim()) {
       return 'El NIT es obligatorio para contribuyentes (Gran, Mediano o Pequeño).'
@@ -253,7 +251,7 @@ function TercerosModule({
       return 'El correo electrónico no es válido.'
     }
     if (!telefonoValido) {
-      return 'El teléfono debe tener el formato ####-#### o ####-###-####.'
+      return 'El teléfono debe tener 8 dígitos.'
     }
     return null
   }

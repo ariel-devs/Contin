@@ -133,6 +133,7 @@ CREATE TABLE TERCERO (
     telefono VARCHAR(20) NULL,
     estado VARCHAR(10) NOT NULL DEFAULT 'ACTIVO',
     fecha_registro DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
+    nombre_normalizado AS (LOWER(LTRIM(RTRIM(nombre)))) PERSISTED,
     CONSTRAINT FK_TERCERO_EMPRESA
         FOREIGN KEY (id_empresa) REFERENCES EMPRESA(id_empresa),
     CONSTRAINT CK_TERCERO_TIPO
@@ -146,6 +147,8 @@ GO
 
 CREATE INDEX IX_TERCERO_EMPRESA ON TERCERO(id_empresa);
 CREATE INDEX IX_TERCERO_NIT ON TERCERO(id_empresa, nit);
+CREATE UNIQUE INDEX UQ_TERCERO_EMPRESA_NOMBRE ON TERCERO(id_empresa, nombre_normalizado);
+CREATE UNIQUE INDEX UQ_TERCERO_EMPRESA_NIT ON TERCERO(id_empresa, nit) WHERE nit IS NOT NULL;
 GO
 
 /* ============================================================

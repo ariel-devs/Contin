@@ -15,7 +15,7 @@ import type {
   LoginSession,
   Tercero,
 } from '../types/accounting'
-import { formatDate, formatMoney, formatShortDate } from '../utils/format'
+import { formatMoney, formatShortDate } from '../utils/format'
 import { Icon } from './Icon'
 import './JournalModule.css'
 
@@ -218,8 +218,6 @@ function buildPages(
       pageEntries.push(entries[index])
       index += 1
     }
-
-    if (isEntryAnulada(entry)) return totals
 
     const pageTotals = pageEntries.reduce(
       (totals, entry) => {
@@ -1358,11 +1356,12 @@ function NewEntryForm({
   function openDatePicker() {
     const input = dateInputRef.current
     if (!input) return
-    if ('showPicker' in input) {
-      ; (input as HTMLInputElement & { showPicker: () => void }).showPicker()
+    const el = input as HTMLInputElement & { showPicker?: () => void }
+    if (typeof el.showPicker === 'function') {
+      el.showPicker()
     } else {
-      input.focus()
-      input.click()
+      el.focus()
+      el.click()
     }
   }
 
