@@ -1310,40 +1310,79 @@ app.post(
         .input('naturaleza', sql.VarChar(15), draft.naturaleza)
         .input('permite_movimientos', sql.Bit, draft.permiteMovimientos)
         .query(
-          `INSERT INTO CUENTA_PERSONALIZADA (
-             id_empresa, id_cuenta_predeterminada_padre,
-             id_cuenta_personalizada_padre, codigo, nombre,
-             clasificacion, naturaleza, permite_movimientos
+          `SET NOCOUNT ON;
+
+           DECLARE @nueva_cuenta TABLE (
+             id_cuenta INT NOT NULL
+           );
+
+           INSERT INTO CUENTA_PERSONALIZADA (
+             id_empresa,
+             id_cuenta_predeterminada_padre,
+             id_cuenta_personalizada_padre,
+             codigo,
+             nombre,
+             clasificacion,
+             naturaleza,
+             permite_movimientos
            )
-           OUTPUT
-             INSERTED.id_cuenta AS id,
-             INSERTED.codigo, INSERTED.nombre, INSERTED.clasificacion,
-             INSERTED.naturaleza, INSERTED.estado,
-             INSERTED.permite_movimientos AS permiteMovimientos
+           OUTPUT INSERTED.id_cuenta
+           INTO @nueva_cuenta (id_cuenta)
            SELECT
              @id_empresa,
              CASE WHEN @parent_type = 'P' THEN @parent_id ELSE NULL END,
              CASE WHEN @parent_type = 'C' THEN @parent_id ELSE NULL END,
-             @codigo, @nombre, @clasificacion, @naturaleza, @permite_movimientos
+             @codigo,
+             @nombre,
+             @clasificacion,
+             @naturaleza,
+             @permite_movimientos
            WHERE EXISTS (
-             SELECT 1 FROM EMPRESA E
-             WHERE E.id_empresa = @id_empresa AND E.id_usuario = @id_usuario
+             SELECT 1
+             FROM EMPRESA E
+             WHERE E.id_empresa = @id_empresa
+               AND E.id_usuario = @id_usuario
            )
            AND (
-             (@parent_type = 'P' AND EXISTS (
-               SELECT 1 FROM CUENTA_PREDETERMINADA P
-               WHERE P.id_cuenta = @parent_id AND P.estado = 'ACTIVA'
-                 AND P.permite_movimientos = 0 AND P.clasificacion = @clasificacion
-                 AND P.naturaleza = @naturaleza
-             ))
+             (
+               @parent_type = 'P'
+               AND EXISTS (
+                 SELECT 1
+                 FROM CUENTA_PREDETERMINADA P
+                 WHERE P.id_cuenta = @parent_id
+                   AND P.estado = 'ACTIVA'
+                   AND P.permite_movimientos = 0
+                   AND P.clasificacion = @clasificacion
+                   AND P.naturaleza = @naturaleza
+               )
+             )
              OR
-             (@parent_type = 'C' AND EXISTS (
-               SELECT 1 FROM CUENTA_PERSONALIZADA P
-               WHERE P.id_cuenta = @parent_id AND P.id_empresa = @id_empresa
-                 AND P.estado = 'ACTIVA' AND P.permite_movimientos = 0
-                 AND P.clasificacion = @clasificacion AND P.naturaleza = @naturaleza
-             ))
-           )`,
+             (
+               @parent_type = 'C'
+               AND EXISTS (
+                 SELECT 1
+                 FROM CUENTA_PERSONALIZADA P
+                 WHERE P.id_cuenta = @parent_id
+                   AND P.id_empresa = @id_empresa
+                   AND P.estado = 'ACTIVA'
+                   AND P.permite_movimientos = 0
+                   AND P.clasificacion = @clasificacion
+                   AND P.naturaleza = @naturaleza
+               )
+             )
+           );
+
+           SELECT
+             CC.id_cuenta AS id,
+             CC.codigo,
+             CC.nombre,
+             CC.clasificacion,
+             CC.naturaleza,
+             CC.estado,
+             CC.permite_movimientos AS permiteMovimientos
+           FROM CUENTA_PERSONALIZADA CC
+           INNER JOIN @nueva_cuenta NC
+             ON NC.id_cuenta = CC.id_cuenta;`,
         )
 
       if (result.recordset.length === 0) {

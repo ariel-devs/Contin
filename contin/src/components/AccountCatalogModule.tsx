@@ -265,10 +265,25 @@ function AccountCatalogModule({
       const path = editingAccount
         ? `/api/companies/${company.id}/accounts/${editingAccount.id}`
         : `/api/companies/${company.id}/accounts`
+      // El backend espera parentType y parentId, no parentKey.
+      // parentKey tiene el formato P:123 (predeterminada) o C:123 (personalizada).
+      const [parentType, rawParentId] = draft.parentKey.split(':')
+      const parentId = Number(rawParentId)
+
+      if (
+        !['P', 'C'].includes(parentType) ||
+        !Number.isSafeInteger(parentId) ||
+        parentId <= 0
+      ) {
+        setFormError('La cuenta padre seleccionada no es válida. Vuelve a seleccionarla.')
+        return
+      }
+
       await apiRequest<Account>(session, path, {
         method: editingAccount ? 'PATCH' : 'POST',
         body: JSON.stringify({
           ...draft,
+          parentKey: draft.parentKey,
           nombre: draft.nombre.trim(),
           codigo: draft.codigo.trim(),
         }),
