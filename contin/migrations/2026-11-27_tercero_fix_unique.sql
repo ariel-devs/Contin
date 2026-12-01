@@ -60,11 +60,10 @@ BEGIN TRY
   ALTER TABLE TERCERO
   ADD nombre_normalizado AS LOWER(LTRIM(RTRIM(nombre))) PERSISTED;
 
-  -- 5) Índice único: nombre normalizado por empresa (dinámico: columna agregada en mismo batch)
+  -- 5) Índice único: nombre normalizado por empresa (dinámico; nombre es NOT NULL en tabla)
   DECLARE @sql nvarchar(max);
   SET @sql = N'CREATE UNIQUE INDEX UQ_TERCERO_EMPRESA_NOMBRE
-    ON TERCERO (id_empresa, nombre_normalizado)
-    WHERE nombre_normalizado IS NOT NULL;';
+    ON TERCERO (id_empresa, nombre_normalizado);';
   EXEC sp_executesql @sql;
 
   -- 6) Índice único: NIT no nulo por empresa
