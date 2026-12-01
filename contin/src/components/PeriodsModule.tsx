@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { apiRequest } from '../services/accountingApi'
 import type { Book, Company, LoginSession } from '../types/accounting'
+import { formatShortDate } from '../utils/format'
 import { Icon } from './Icon'
 import './PeriodsModule.css'
 
@@ -11,15 +12,6 @@ type PeriodDraft = {
 }
 
 const emptyDraft: PeriodDraft = { nombre: '', fechaInicio: '', fechaFin: '' }
-
-function displayDate(value: string) {
-  const date = new Date(`${value.slice(0, 10)}T00:00:00`)
-  return new Intl.DateTimeFormat('es', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-  }).format(date)
-}
 
 export default function PeriodsModule({
   session,
@@ -212,8 +204,8 @@ export default function PeriodsModule({
                     <td data-label="Período">
                       <span className="periods-book-name">{book.nombre}</span>
                     </td>
-                    <td data-label="Fecha de inicio">{displayDate(book.fechaInicio)}</td>
-                    <td data-label="Fecha de finalización">{displayDate(book.fechaFin)}</td>
+                    <td data-label="Fecha de inicio">{formatShortDate(book.fechaInicio)}</td>
+                    <td data-label="Fecha de finalización">{formatShortDate(book.fechaFin)}</td>
                     <td data-label="Estado">
                       <span className={`period-status${book.estado === 'ABIERTO' ? ' period-status--open' : ' period-status--closed'}`}>
                         <span />

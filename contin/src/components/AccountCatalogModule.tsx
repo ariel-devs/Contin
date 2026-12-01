@@ -248,7 +248,7 @@ function AccountCatalogModule({
     event.preventDefault()
     setFormError('')
     if (!draft.parentKey || !draft.nombre.trim() || !draft.codigo.trim()) {
-      setFormError('Completa el nombre, el código y selecciona una cuenta padre.')
+      setFormError('Selecciona una cuenta padre agrupadora (no de detalle) para heredar clasificación y naturaleza.')
       return
     }
     if (draft.nombre.trim().length > 150 || draft.codigo.trim().length > 20) {
@@ -517,13 +517,22 @@ function AccountCatalogModule({
                   value={draft.parentKey}
                   onChange={(event) => handleParentChange(event.target.value)}
                 >
-                  <option value="">Selecciona una cuenta agrupadora</option>
+                  <option value="">
+                    {parentOptions.length === 0
+                      ? 'No hay cuentas agrupadoras disponibles'
+                      : 'Selecciona una cuenta agrupadora'}
+                  </option>
                   {parentOptions.map((parent) => (
                     <option key={parent.key} value={parent.key}>
                       {parent.codigo} · {parent.nombre}
                     </option>
                   ))}
                 </select>
+                <small>
+                  {parentOptions.length === 0
+                    ? 'No hay cuentas agrupadoras disponibles. Crea primero una cuenta agrupadora.'
+                    : 'Solo se muestran cuentas agrupadoras activas. Las cuentas de detalle (con movimientos) no pueden ser padre.'}
+                </small>
               </label>
               <label>
                 Nombre de la cuenta

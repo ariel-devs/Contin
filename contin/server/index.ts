@@ -768,29 +768,45 @@ app.post(
         .query<{ id_tercero: number; nombre: string; campo: string }>(`
           SELECT TOP 1 id_tercero, nombre,
             CASE
-              WHEN LOWER(nombre) = LOWER(@nombre) THEN 'nombre'
-              WHEN @nit IS NOT NULL AND nit = @nit THEN 'NIT'
+              WHEN LOWER(LTRIM(RTRIM(nombre))) = LOWER(LTRIM(RTRIM(@nombre)))
+                AND (
+                  (@nit IS NOT NULL AND nit = @nit)
+                  OR (@nit IS NULL AND nit IS NULL)
+                )
+                THEN 'NOMBRE_NIT'
               WHEN @nrc IS NOT NULL AND nrc = @nrc THEN 'NRC'
             END AS campo
           FROM TERCERO
           WHERE id_empresa = @id_empresa
             AND (
-              LOWER(nombre) = LOWER(@nombre)
-              OR (@nit IS NOT NULL AND nit = @nit)
+              (
+                LOWER(LTRIM(RTRIM(nombre))) = LOWER(LTRIM(RTRIM(@nombre)))
+                AND (
+                  (@nit IS NOT NULL AND nit = @nit)
+                  OR (@nit IS NULL AND nit IS NULL)
+                )
+              )
               OR (@nrc IS NOT NULL AND nrc = @nrc)
             )
         `)
 
       if (duplicado.recordset.length > 0) {
         const dup = duplicado.recordset[0]
-        const etiqueta =
-          dup.campo === 'nombre' ? 'nombre' : dup.campo === 'NIT' ? 'NIT' : 'NRC'
-        response.status(409).json({
-          message: `Ya existe un tercero con ese ${etiqueta}: «${dup.nombre}». Verifica la lista antes de crear uno nuevo.`,
-          field: dup.campo, // 'nombre' | 'NIT' | 'NRC'
-          existingName: dup.nombre,
-          existingId: dup.id_tercero,
-        })
+        if (dup.campo === 'NRC') {
+          response.status(409).json({
+            message: `Ya existe un tercero con ese NRC: «${dup.nombre}». Verifica la lista antes de crear uno nuevo.`,
+            field: 'NRC',
+            existingName: dup.nombre,
+            existingId: dup.id_tercero,
+          })
+        } else {
+          response.status(409).json({
+            message: 'Ya existe un tercero con ese nombre y NIT',
+            field: 'NOMBRE_NIT',
+            existingName: dup.nombre,
+            existingId: dup.id_tercero,
+          })
+        }
         return
       }
 
@@ -851,36 +867,53 @@ app.patch(
       const duplicado = await connection
         .request()
         .input('id_empresa', sql.Int, companyId)
+        .input('id_tercero', sql.Int, terceroId)
         .input('nombre', sql.VarChar(200), draft.nombre)
         .input('nit', sql.VarChar(20), draft.nit)
         .input('nrc', sql.VarChar(20), draft.nrc)
         .query<{ id_tercero: number; nombre: string; campo: string }>(`
           SELECT TOP 1 id_tercero, nombre,
             CASE
-              WHEN LOWER(nombre) = LOWER(@nombre) THEN 'nombre'
-              WHEN @nit IS NOT NULL AND nit = @nit THEN 'NIT'
+              WHEN LOWER(LTRIM(RTRIM(nombre))) = LOWER(LTRIM(RTRIM(@nombre)))
+                AND (
+                  (@nit IS NOT NULL AND nit = @nit)
+                  OR (@nit IS NULL AND nit IS NULL)
+                )
+                THEN 'NOMBRE_NIT'
               WHEN @nrc IS NOT NULL AND nrc = @nrc THEN 'NRC'
             END AS campo
           FROM TERCERO
           WHERE id_empresa = @id_empresa
-          AND id_tercero <> @id_tercero
+            AND id_tercero <> @id_tercero
             AND (
-              LOWER(nombre) = LOWER(@nombre)
-              OR (@nit IS NOT NULL AND nit = @nit)
+              (
+                LOWER(LTRIM(RTRIM(nombre))) = LOWER(LTRIM(RTRIM(@nombre)))
+                AND (
+                  (@nit IS NOT NULL AND nit = @nit)
+                  OR (@nit IS NULL AND nit IS NULL)
+                )
+              )
               OR (@nrc IS NOT NULL AND nrc = @nrc)
             )
         `)
 
       if (duplicado.recordset.length > 0) {
         const dup = duplicado.recordset[0]
-        const etiqueta =
-          dup.campo === 'nombre' ? 'nombre' : dup.campo === 'NIT' ? 'NIT' : 'NRC'
-        response.status(409).json({
-          message: `Ya existe un tercero con ese ${etiqueta}: «${dup.nombre}». Verifica la lista antes de crear uno nuevo.`,
-          field: dup.campo, // 'nombre' | 'NIT' | 'NRC'
-          existingName: dup.nombre,
-          existingId: dup.id_tercero,
-        })
+        if (dup.campo === 'NRC') {
+          response.status(409).json({
+            message: `Ya existe un tercero con ese NRC: «${dup.nombre}». Verifica la lista antes de crear uno nuevo.`,
+            field: 'NRC',
+            existingName: dup.nombre,
+            existingId: dup.id_tercero,
+          })
+        } else {
+          response.status(409).json({
+            message: 'Ya existe un tercero con ese nombre y NIT',
+            field: 'NOMBRE_NIT',
+            existingName: dup.nombre,
+            existingId: dup.id_tercero,
+          })
+        }
         return
       }
 
