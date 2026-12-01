@@ -1040,7 +1040,7 @@ function Dashboard({
           <div className="card-heading">
             <div>
               <h2>Actividad reciente</h2>
-              <p>Últimas partidas contabilizadas</p>
+              <p>Últimas partidas registradas</p>
             </div>
             <button className="text-button" onClick={() => onNavigate('diario')}>
               Ver libro diario <Icon name="arrow" size={16} />
@@ -1060,14 +1060,30 @@ function Dashboard({
             />
           ) : (
             <div className="activity-list">
-              {data.recentEntries.map((entry) => (
-                <article className="activity-row" key={entry.id}>
-                  <span className="activity-date">{formatDate(entry.fecha)}</span>
-                  <span className="activity-entry-number">#{entry.numero}</span>
-                  <span className="activity-description">{entry.concepto}</span>
-                  <span className="activity-status">Contabilizada</span>
-                </article>
-              ))}
+              {data.recentEntries.map((entry) => {
+                // El estado lo envía el backend; si no llega, se asume contabilizada.
+                const estado = (entry as { estado?: string }).estado
+                const anulada = estado?.toUpperCase().startsWith('ANULAD') ?? false
+                return (
+                  <article
+                    className={`activity-row${anulada ? ' activity-row--voided' : ''}`}
+                    key={entry.id}
+                  >
+                    <div className="activity-main">
+                      <span className="activity-description" title={entry.concepto}>
+                        {entry.concepto}
+                      </span>
+                      <span className="activity-meta">
+                        <span className="activity-entry-number">#{entry.numero}</span>
+                        <span className="activity-date">{formatDate(entry.fecha)}</span>
+                      </span>
+                    </div>
+                    <span className="activity-status">
+                      {anulada ? 'Anulada' : 'Contabilizada'}
+                    </span>
+                  </article>
+                )
+              })}
             </div>
           )}
         </section>
