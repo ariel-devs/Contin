@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { apiRequest } from '../services/accountingApi'
+import { apiRequest, HttpError } from '../services/accountingApi'
 import type { Company, LoginSession, Tercero, TipoContribuyente } from '../types/accounting'
 import { Icon } from './Icon'
 import './TercerosModule.css'
@@ -27,6 +27,46 @@ const emptyDraft: TerceroDraft = {
 }
 
 const nitPattern = /^\d{4}-\d{6}-\d{3}-\d{1}$/
+const nrcPattern = /^\d{6}-\d{1}$/
+const telefonoPattern = /^\d{4}-\d{4}$|^\d{4}-\d{3}-\d{4}$/
+const correoPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+function esNombreValido(nombre: string): boolean {
+  const trimmed = nombre.trim()
+  if (trimmed.length < 3) return false
+  // Debe iniciar con letra (no número, no símbolo)
+  if (!/^[a-zA-ZáéíóúÁÉÍÓÚñÑ]/.test(trimmed)) return false
+  // Debe contener al menos una letra en todo el texto
+  if (!/[a-zA-ZáéíóúÁÉÍÓÚñÑ]/.test(trimmed)) return false
+  return true
+}
+
+function formatNitInput(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 14)
+  const parts: string[] = []
+  if (digits.length > 0) parts.push(digits.slice(0, 4))
+  if (digits.length > 4) parts.push(digits.slice(4, 10))
+  if (digits.length > 10) parts.push(digits.slice(10, 13))
+  if (digits.length > 13) parts.push(digits.slice(13, 14))
+  return parts.join('-')
+}
+
+function formatNrcInput(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 7)
+  const parts: string[] = []
+  if (digits.length > 0) parts.push(digits.slice(0, 6))
+  if (digits.length > 6) parts.push(digits.slice(6, 7))
+  return parts.join('-')
+}
+
+function formatTelefonoInput(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 11)
+  if (digits.length <= 4) return digits
+  if (digits.length <= 8) {
+    return `${digits.slice(0, 4)}-${digits.slice(4)}`
+  }
+  return `${digits.slice(0, 4)}-${digits.slice(4, 7)}-${digits.slice(7)}`
+}
 
 const tipoContribuyenteLabel: Record<TipoContribuyente, string> = {
   GRAN_CONTRIBUYENTE: 'Gran Contribuyente',
@@ -69,6 +109,7 @@ function TercerosModule({
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [editingTercero, setEditingTercero] = useState<Tercero | null>(null)
   const [draft, setDraft] = useState<TerceroDraft>(emptyDraft)
+  const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [formError, setFormError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [busyId, setBusyId] = useState<number | null>(null)
@@ -115,10 +156,56 @@ function TercerosModule({
     })
   }, [terceros, search, filterTipo])
 
+  const esContribuyente = draft.tipoContribuyente !== 'EXENTO'
+  const nitRequerido = esContribuyente
+  const nrcRequerido = esContribuyente
+
+  const nitValido = !draft.nit.trim() || nitPattern.test(draft.nit.trim())
+  const nrcValido = !draft.nrc.trim() || nrcPattern.test(draft.nrc.trim())
+  const correoValido =
+    !draft.correo.trim() || correoPattern.test(draft.correo.trim())
+  const telefonoValido =
+    !draft.telefono.trim() || telefonoPattern.test(draft.telefono.trim())
+  const nombreValido = esNombreValido(draft.nombre)
+
+  const fieldErrors = {
+    nombre:
+      touched.nombre && draft.nombre.length === 0
+        ? 'La razón social es obligatoria.'
+        : touched.nombre && !nombreValido
+          ? 'La razón social debe iniciar con letra, tener al menos 3 caracteres y no ser solo números.'
+          : '',
+    nit:
+      touched.nit && nitRequerido && !draft.nit.trim()
+        ? 'El NIT es obligatorio para contribuyentes.'
+        : touched.nit && draft.nit.length > 0 && !nitValido
+          ? 'El NIT debe tener el formato ####-######-###-#.'
+          : '',
+    nrc:
+      touched.nrc && nrcRequerido && !draft.nrc.trim()
+        ? 'El NRC es obligatorio para contribuyentes.'
+        : touched.nrc && draft.nrc.length > 0 && !nrcValido
+          ? 'El NRC debe tener el formato ######-#.'
+          : '',
+    correo:
+      touched.correo && draft.correo.length > 0 && !correoValido
+        ? 'El correo electrónico no es válido.'
+        : '',
+    telefono:
+      touched.telefono && draft.telefono.length > 0 && !telefonoValido
+        ? 'El teléfono debe tener el formato ####-#### o ####-###-####.'
+        : '',
+  }
+
+  function markTouched(field: string) {
+    setTouched((current) => (current[field] ? current : { ...current, [field]: true }))
+  }
+
   function openCreateForm() {
     setEditingTercero(null)
     setDraft(emptyDraft)
     setFormError('')
+    setTouched({})
     setIsFormOpen(true)
   }
 
@@ -135,6 +222,7 @@ function TercerosModule({
       telefono: tercero.telefono ?? '',
     })
     setFormError('')
+    setTouched({})
     setIsFormOpen(true)
   }
 
@@ -142,21 +230,47 @@ function TercerosModule({
     setIsFormOpen(false)
     setEditingTercero(null)
     setFormError('')
+    setTouched({})
+  }
+
+  function validateDraft(): string | null {
+    if (!nombreValido) {
+      return 'La razón social o nombre debe iniciar con letra, tener al menos 3 caracteres e incluir letras (no solo números).'
+    }
+    if (nitRequerido && !draft.nit.trim()) {
+      return 'El NIT es obligatorio para contribuyentes (Gran, Mediano o Pequeño).'
+    }
+    if (!nitValido) {
+      return 'El NIT debe tener el formato ####-######-###-#.'
+    }
+    if (nrcRequerido && !draft.nrc.trim()) {
+      return 'El NRC es obligatorio para contribuyentes (Gran, Mediano o Pequeño).'
+    }
+    if (!nrcValido) {
+      return 'El NRC debe tener el formato ######-# (7 dígitos separados por guion).'
+    }
+    if (!correoValido) {
+      return 'El correo electrónico no es válido.'
+    }
+    if (!telefonoValido) {
+      return 'El teléfono debe tener el formato ####-#### o ####-###-####.'
+    }
+    return null
   }
 
   async function saveTercero(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFormError('')
-    if (!draft.nombre.trim()) {
-      setFormError('El nombre del tercero es obligatorio.')
-      return
-    }
-    if (draft.nit.trim() && !nitPattern.test(draft.nit.trim())) {
-      setFormError('El NIT debe tener el formato ####-######-###-#.')
-      return
-    }
-    if (draft.correo.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.correo.trim())) {
-      setFormError('El correo electrónico no es válido.')
+    setTouched({
+      nombre: true,
+      nit: true,
+      nrc: true,
+      correo: true,
+      telefono: true,
+    })
+    const validationError = validateDraft()
+    if (validationError) {
+      setFormError(validationError)
       return
     }
 
@@ -188,9 +302,16 @@ function TercerosModule({
       setIsLoading(true)
       setRefreshKey((key) => key + 1)
     } catch (error) {
-      setFormError(
-        error instanceof Error ? error.message : 'No fue posible guardar el tercero.',
-      )
+      if (error instanceof HttpError && error.status === 409) {
+        // El backend ahora devuelve el campo específico
+        // pero HttpError solo guarda message. Vamos a leer el body si lo necesitamos.
+        // Como HttpError no guarda el body, usamos el message que ya viene específico.
+        setFormError(error.message)
+      } else {
+        setFormError(
+          error instanceof Error ? error.message : 'No fue posible guardar el tercero.',
+        )
+      }
     } finally {
       setIsSaving(false)
     }
@@ -432,17 +553,29 @@ function TercerosModule({
                 <Icon name="close" size={18} />
               </button>
             </header>
-            <form className="terceros-form" onSubmit={(event) => void saveTercero(event)}>
+            <form
+              className="terceros-form"
+              onSubmit={(event) => void saveTercero(event)}
+              noValidate
+            >
               <label className="terceros-form-full">
-                Nombre o razón social <span aria-hidden="true">*</span>
+                Razón social o nombre <span aria-hidden="true">*</span>
                 <input
                   autoFocus
                   required
                   maxLength={200}
                   value={draft.nombre}
-                  onChange={(event) => setDraft({ ...draft, nombre: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, nombre: event.target.value })
+                  }
+                  onBlur={() => markTouched('nombre')}
                   placeholder="Ej. Distribuidora La Estrella, S.A. de C.V."
+                  aria-invalid={Boolean(fieldErrors.nombre)}
                 />
+                <small className={fieldErrors.nombre ? 'terceros-field-error' : undefined}>
+                  {fieldErrors.nombre ||
+                    'Mínimo 3 caracteres, debe iniciar con letra. Para personas naturales usa el nombre completo.'}
+                </small>
               </label>
 
               <label>
@@ -475,27 +608,51 @@ function TercerosModule({
                   <option value="PEQUENO">Pequeño</option>
                   <option value="EXENTO">Exento</option>
                 </select>
+                <small>
+                  {draft.tipoContribuyente === 'EXENTO'
+                    ? 'Los exentos no requieren NIT ni NRC para CCF.'
+                    : 'Los contribuyentes requieren NIT y NRC válidos.'}
+                </small>
               </label>
 
               <label>
-                NIT
+                NIT {nitRequerido && <span aria-hidden="true">*</span>}
                 <input
                   maxLength={20}
                   value={draft.nit}
-                  onChange={(event) => setDraft({ ...draft, nit: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, nit: formatNitInput(event.target.value) })
+                  }
+                  onBlur={() => markTouched('nit')}
                   placeholder="####-######-###-#"
+                  aria-invalid={Boolean(fieldErrors.nit)}
                 />
-                <small>Formato: ####-######-###-#</small>
+                <small className={fieldErrors.nit ? 'terceros-field-error' : undefined}>
+                  {fieldErrors.nit ||
+                    (nitRequerido
+                      ? 'Obligatorio. Formato: ####-######-###-#'
+                      : 'Opcional para exentos. Formato: ####-######-###-#')}
+                </small>
               </label>
 
               <label>
-                NRC
+                NRC {nrcRequerido && <span aria-hidden="true">*</span>}
                 <input
                   maxLength={20}
                   value={draft.nrc}
-                  onChange={(event) => setDraft({ ...draft, nrc: event.target.value })}
-                  placeholder="Número de registro de contribuyente"
+                  onChange={(event) =>
+                    setDraft({ ...draft, nrc: formatNrcInput(event.target.value) })
+                  }
+                  onBlur={() => markTouched('nrc')}
+                  placeholder="######-#"
+                  aria-invalid={Boolean(fieldErrors.nrc)}
                 />
+                <small className={fieldErrors.nrc ? 'terceros-field-error' : undefined}>
+                  {fieldErrors.nrc ||
+                    (nrcRequerido
+                      ? 'Obligatorio. Formato: ######-# (7 dígitos)'
+                      : 'Opcional para exentos. Formato: ######-#')}
+                </small>
               </label>
 
               <label className="terceros-form-full">
@@ -515,8 +672,13 @@ function TercerosModule({
                   maxLength={150}
                   value={draft.correo}
                   onChange={(event) => setDraft({ ...draft, correo: event.target.value })}
+                  onBlur={() => markTouched('correo')}
                   placeholder="correo@ejemplo.com"
+                  aria-invalid={Boolean(fieldErrors.correo)}
                 />
+                <small className={fieldErrors.correo ? 'terceros-field-error' : undefined}>
+                  {fieldErrors.correo || 'Ejemplo: contacto@empresa.com'}
+                </small>
               </label>
 
               <label>
@@ -524,9 +686,16 @@ function TercerosModule({
                 <input
                   maxLength={20}
                   value={draft.telefono}
-                  onChange={(event) => setDraft({ ...draft, telefono: event.target.value })}
-                  placeholder="0000-0000"
+                  onChange={(event) =>
+                    setDraft({ ...draft, telefono: formatTelefonoInput(event.target.value) })
+                  }
+                  onBlur={() => markTouched('telefono')}
+                  placeholder="####-####"
+                  aria-invalid={Boolean(fieldErrors.telefono)}
                 />
+                <small className={fieldErrors.telefono ? 'terceros-field-error' : undefined}>
+                  {fieldErrors.telefono || 'Formato: ####-#### o ####-###-####'}
+                </small>
               </label>
 
               {formError && (

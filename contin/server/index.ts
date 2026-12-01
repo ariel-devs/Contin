@@ -59,6 +59,8 @@ const bcryptHashPattern = /^\$2[ab]\$\d{2}\$[./A-Za-z0-9]{53}$/
 
 // Patrón heredado para terceros (DUI con guiones). NO se usa para empresas.
 const nitPattern = /^\d{4}-\d{6}-\d{3}-\d{1}$/
+const nrcPattern = /^\d{6}-\d{1}$/
+const telefonoPattern = /^\d{4}-\d{4}$|^\d{4}-\d{3}-\d{4}$/
 
 // Patrones para EMPRESA: NIT de 14 dígitos y NRC de 8 dígitos (El Salvador).
 const nitDigitsPattern = /^\d{14}$/
@@ -161,6 +163,83 @@ type DteDraft = {
   total: string
 }
 
+const tipoDteCodigo: Record<string, string> = {
+  FACTURA: '01',
+  CCF: '03',
+  NC: '05',
+  ND: '06',
+  RETENCION: '07',
+  EXPORTACION: '11',
+  SUJETO_EXCLUIDO: '14',
+}
+
+const numeroControlPattern = /^DTE-\d{2}-[A-Za-z0-9]{8}-\d{15}$/
+const codigoGeneracionPattern = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/
+
+function parseDteDraft(value: unknown): DteDraft | null {
+  if (typeof value !== 'object' || value === null) return null
+  const body = value as Record<string, unknown>
+  const tipos = [
+    'FACTURA', 'CCF', 'NC', 'ND', 'RETENCION', 'SUJETO_EXCLUIDO', 'EXPORTACION',
+  ] as const
+  const numeroControl = typeof body.numeroControl === 'string' ? body.numeroControl.trim().toUpperCase() : ''
+  const codigoGeneracion = typeof body.codigoGeneracion === 'string' ? body.codigoGeneracion.trim().toUpperCase() : ''
+  const selloRecepcion = typeof body.selloRecepcion === 'string' ? body.selloRecepcion.trim() : ''
+  const fechaEmision = parseIsoDate(body.fechaEmision)
+  const montoGravado = parseCents(body.montoGravado)
+  const montoExento = parseCents(body.montoExento ?? '0')
+  const iva = parseCents(body.iva)
+  const total = parseCents(body.total)
+  const idTercero =
+    body.idTercero === null || body.idTercero === undefined
+      ? null
+      : typeof body.idTercero === 'number' && Number.isSafeInteger(body.idTercero)
+        ? body.idTercero
+        : NaN
+
+  if (
+    typeof body.tipoDte !== 'string' ||
+    !tipos.includes(body.tipoDte as (typeof tipos)[number]) ||
+    !numeroControlPattern.test(numeroControl) ||
+    !codigoGeneracionPattern.test(codigoGeneracion) ||
+    selloRecepcion.length > 40 ||
+    (selloRecepcion && selloRecepcion.length !== 40) ||
+    fechaEmision === null ||
+    montoGravado === null ||
+    montoExento === null ||
+    iva === null ||
+    total === null ||
+    (idTercero !== null && (!Number.isSafeInteger(idTercero) || idTercero < 1))
+  ) {
+    return null
+  }
+
+  const tipoDte = body.tipoDte as DteDraft['tipoDte']
+  const codigoEsperado = tipoDteCodigo[tipoDte]
+  // Validar que el prefijo DTE-XX- coincida con el tipo
+  if (!numeroControl.startsWith(`DTE-${codigoEsperado}-`)) {
+    return null
+  }
+
+  // Validar que gravado + exento + iva = total
+  if (Math.abs(montoGravado + montoExento + iva - total) > 1) {
+    return null
+  }
+
+  return {
+    idTercero: idTercero as number | null,
+    tipoDte,
+    numeroControl,
+    codigoGeneracion,
+    selloRecepcion: selloRecepcion || null,
+    fechaEmision: fechaEmision.toISOString().slice(0, 10),
+    montoGravado: (montoGravado / 100).toFixed(2),
+    montoExento: (montoExento / 100).toFixed(2),
+    iva: (iva / 100).toFixed(2),
+    total: (total / 100).toFixed(2),
+  }
+}
+
 function parseAccountDraft(value: unknown): AccountDraft | null {
   if (typeof value !== 'object' || value === null) return null
   const body = value as Record<string, unknown>
@@ -226,81 +305,43 @@ function parseTerceroDraft(value: unknown): TerceroDraft | null {
   const telefono = typeof body.telefono === 'string' ? body.telefono.trim() : ''
 
   if (
-    nombre.length === 0 ||
+    nombre.length < 3 ||
     nombre.length > 200 ||
     typeof body.tipo !== 'string' ||
     !tipos.includes(body.tipo as (typeof tipos)[number]) ||
     typeof body.tipoContribuyente !== 'string' ||
-    !tiposContribuyente.includes(body.tipoContribuyente as TipoContribuyente) ||
-    (nit && !nitPattern.test(nit)) ||
-    nrc.length > 20 ||
-    direccion.length > 250 ||
-    correo.length > 150 ||
-    telefono.length > 20
+    !tiposContribuyente.includes(body.tipoContribuyente as TipoContribuyente)
   ) {
     return null
   }
+
+  const tipoContribuyente = body.tipoContribuyente as TipoContribuyente
+  const esContribuyente = tipoContribuyente !== 'EXENTO'
+
+  // NIT
+  if (nit && !nitPattern.test(nit)) return null
+  // NRC
+  if (nrc && !nrcPattern.test(nrc)) return null
+  // Teléfono
+  if (telefono && !telefonoPattern.test(telefono)) return null
+  // Correo
+  if (correo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) return null
+  // Longitudes
+  if (direccion.length > 250) return null
+  if (correo.length > 150) return null
+  if (telefono.length > 20) return null
+  // Contribuyentes requieren NIT y NRC
+  if (esContribuyente && (!nit || !nrc)) return null
 
   return {
     tipo: body.tipo as TerceroDraft['tipo'],
     nombre,
     nit: nit || null,
     nrc: nrc || null,
-    tipoContribuyente: body.tipoContribuyente as TipoContribuyente,
+    tipoContribuyente,
     direccion: direccion || null,
     correo: correo || null,
     telefono: telefono || null,
-  }
-}
-
-function parseDteDraft(value: unknown): DteDraft | null {
-  if (typeof value !== 'object' || value === null) return null
-  const body = value as Record<string, unknown>
-  const tipos = ['FACTURA', 'CCF', 'NC', 'ND', 'RETENCION', 'SUJETO_EXCLUIDO', 'EXPORTACION'] as const
-  const numeroControl = typeof body.numeroControl === 'string' ? body.numeroControl.trim() : ''
-  const codigoGeneracion = typeof body.codigoGeneracion === 'string' ? body.codigoGeneracion.trim() : ''
-  const selloRecepcion = typeof body.selloRecepcion === 'string' ? body.selloRecepcion.trim() : ''
-  const fechaEmision = parseIsoDate(body.fechaEmision)
-  const montoGravado = parseCents(body.montoGravado)
-  const montoExento = parseCents(body.montoExento ?? '0')
-  const iva = parseCents(body.iva)
-  const total = parseCents(body.total)
-  const idTercero =
-    body.idTercero === null || body.idTercero === undefined
-      ? null
-      : typeof body.idTercero === 'number' && Number.isSafeInteger(body.idTercero)
-        ? body.idTercero
-        : NaN
-
-  if (
-    numeroControl.length === 0 ||
-    numeroControl.length > 50 ||
-    codigoGeneracion.length === 0 ||
-    codigoGeneracion.length > 50 ||
-    selloRecepcion.length > 50 ||
-    fechaEmision === null ||
-    montoGravado === null ||
-    montoExento === null ||
-    iva === null ||
-    total === null ||
-    typeof body.tipoDte !== 'string' ||
-    !tipos.includes(body.tipoDte as (typeof tipos)[number]) ||
-    (idTercero !== null && (!Number.isSafeInteger(idTercero) || idTercero < 1))
-  ) {
-    return null
-  }
-
-  return {
-    idTercero: idTercero as number | null,
-    tipoDte: body.tipoDte as DteDraft['tipoDte'],
-    numeroControl,
-    codigoGeneracion,
-    selloRecepcion: selloRecepcion || null,
-    fechaEmision: fechaEmision.toISOString().slice(0, 10),
-    montoGravado: (montoGravado / 100).toFixed(2),
-    montoExento: (montoExento / 100).toFixed(2),
-    iva: (iva / 100).toFixed(2),
-    total: (total / 100).toFixed(2),
   }
 }
 
@@ -716,6 +757,41 @@ app.post(
         return
       }
 
+      const duplicado = await connection
+        .request()
+        .input('id_empresa', sql.Int, companyId)
+        .input('nombre', sql.VarChar(200), draft.nombre)
+        .input('nit', sql.VarChar(20), draft.nit)
+        .input('nrc', sql.VarChar(20), draft.nrc)
+        .query<{ id_tercero: number; nombre: string; campo: string }>(`
+          SELECT TOP 1 id_tercero, nombre,
+            CASE
+              WHEN LOWER(nombre) = LOWER(@nombre) THEN 'nombre'
+              WHEN @nit IS NOT NULL AND nit = @nit THEN 'NIT'
+              WHEN @nrc IS NOT NULL AND nrc = @nrc THEN 'NRC'
+            END AS campo
+          FROM TERCERO
+          WHERE id_empresa = @id_empresa
+            AND (
+              LOWER(nombre) = LOWER(@nombre)
+              OR (@nit IS NOT NULL AND nit = @nit)
+              OR (@nrc IS NOT NULL AND nrc = @nrc)
+            )
+        `)
+
+      if (duplicado.recordset.length > 0) {
+        const dup = duplicado.recordset[0]
+        const etiqueta =
+          dup.campo === 'nombre' ? 'nombre' : dup.campo === 'NIT' ? 'NIT' : 'NRC'
+        response.status(409).json({
+          message: `Ya existe un tercero con ese ${etiqueta}: «${dup.nombre}». Verifica la lista antes de crear uno nuevo.`,
+          field: dup.campo, // 'nombre' | 'NIT' | 'NRC'
+          existingName: dup.nombre,
+          existingId: dup.id_tercero,
+        })
+        return
+      }
+
       const result = await connection
         .request()
         .input('id_empresa', sql.Int, companyId)
@@ -767,6 +843,42 @@ app.patch(
       const connection = await database.connect()
       if (!await userOwnsCompany(connection, request.authenticatedUserId!, companyId)) {
         response.status(404).json({ message: 'No se encontró la empresa seleccionada.' })
+        return
+      }
+
+      const duplicado = await connection
+        .request()
+        .input('id_empresa', sql.Int, companyId)
+        .input('nombre', sql.VarChar(200), draft.nombre)
+        .input('nit', sql.VarChar(20), draft.nit)
+        .input('nrc', sql.VarChar(20), draft.nrc)
+        .query<{ id_tercero: number; nombre: string; campo: string }>(`
+          SELECT TOP 1 id_tercero, nombre,
+            CASE
+              WHEN LOWER(nombre) = LOWER(@nombre) THEN 'nombre'
+              WHEN @nit IS NOT NULL AND nit = @nit THEN 'NIT'
+              WHEN @nrc IS NOT NULL AND nrc = @nrc THEN 'NRC'
+            END AS campo
+          FROM TERCERO
+          WHERE id_empresa = @id_empresa
+          AND id_tercero <> @id_tercero
+            AND (
+              LOWER(nombre) = LOWER(@nombre)
+              OR (@nit IS NOT NULL AND nit = @nit)
+              OR (@nrc IS NOT NULL AND nrc = @nrc)
+            )
+        `)
+
+      if (duplicado.recordset.length > 0) {
+        const dup = duplicado.recordset[0]
+        const etiqueta =
+          dup.campo === 'nombre' ? 'nombre' : dup.campo === 'NIT' ? 'NIT' : 'NRC'
+        response.status(409).json({
+          message: `Ya existe un tercero con ese ${etiqueta}: «${dup.nombre}». Verifica la lista antes de crear uno nuevo.`,
+          field: dup.campo, // 'nombre' | 'NIT' | 'NRC'
+          existingName: dup.nombre,
+          existingId: dup.id_tercero,
+        })
         return
       }
 
@@ -914,7 +1026,10 @@ app.post(
     const companyId = parsePositiveId(request.params.companyId)
     const draft = parseDteDraft(request.body)
     if (companyId === null || draft === null) {
-      response.status(400).json({ message: 'Revisa los datos del DTE.' })
+      response.status(400).json({
+        message:
+          'Revisa los datos del DTE. El número de control debe ser DTE-XX-XXXXXXXX-XXXXXXXXXXXXXXX y el código de generación debe ser un UUID válido.',
+      })
       return
     }
 
@@ -944,6 +1059,38 @@ app.post(
       // Validar sello de recepción (40 caracteres si viene)
       if (draft.selloRecepcion !== null && draft.selloRecepcion.length !== 40) {
         response.status(400).json({ message: 'El sello de recepción debe tener 40 caracteres.' })
+        return
+      }
+
+      // Validar duplicados de número de control y código de generación
+      const duplicado = await connection
+        .request()
+        .input('id_empresa', sql.Int, companyId)
+        .input('numero_control', sql.VarChar(50), draft.numeroControl)
+        .input('codigo_generacion', sql.VarChar(50), draft.codigoGeneracion)
+        .query<{
+          id_dte: number
+          numero_control: string
+          codigo_generacion: string
+          campo: string
+        }>(`
+          SELECT TOP 1 id_dte, numero_control, codigo_generacion,
+            CASE
+              WHEN numero_control = @numero_control THEN 'numeroControl'
+              WHEN codigo_generacion = @codigo_generacion THEN 'codigoGeneracion'
+            END AS campo
+          FROM DTE
+          WHERE id_empresa = @id_empresa
+            AND (numero_control = @numero_control OR codigo_generacion = @codigo_generacion)
+        `)
+
+      if (duplicado.recordset.length > 0) {
+        const dup = duplicado.recordset[0]
+        const mensaje =
+          dup.campo === 'numeroControl'
+            ? `Ya existe un DTE con ese número de control: «${dup.numero_control}».`
+            : `Ya existe un DTE con ese código de generación: «${dup.codigo_generacion}».`
+        response.status(409).json({ message: mensaje, field: dup.campo })
         return
       }
 
@@ -980,6 +1127,29 @@ app.post(
               @sello_recepcion, @fecha_emision, @monto_gravado, @monto_exento, @iva, @total,
               'TRANSMITIDO')`,
         )
+
+      // Actualizar el correlativo del tipo (si es mayor al actual)
+      const correlativoNum = Number(draft.numeroControl.split('-').pop())
+      if (Number.isFinite(correlativoNum) && correlativoNum > 0) {
+        await connection
+          .request()
+          .input('id_empresa', sql.Int, companyId)
+          .input('tipo_dte', sql.VarChar(10), draft.tipoDte)
+          .input('codigo', sql.VarChar(10), tipoDteCodigo[draft.tipoDte])
+          .input('numero', sql.Int, correlativoNum)
+          .query(`
+            MERGE CORRELATIVO_DTE AS target
+            USING (
+              SELECT @id_empresa AS id_empresa, @tipo_dte AS tipo_dte
+            ) AS source
+            ON target.id_empresa = source.id_empresa AND target.tipo_dte = source.tipo_dte
+            WHEN MATCHED AND target.ultimo_numero < @numero THEN
+              UPDATE SET ultimo_numero = @numero
+            WHEN NOT MATCHED THEN
+              INSERT (id_empresa, tipo_dte, prefijo, ultimo_numero)
+              VALUES (@id_empresa, @tipo_dte, @codigo, @numero);
+          `)
+      }
 
       response.status(201).json(result.recordset[0])
     } catch (error) {

@@ -437,6 +437,23 @@
     font-size: 10px;
 }
 
+.terceros-form small.terceros-field-error {
+    color: #a54747;
+    font-weight: 500;
+}
+
+.terceros-form input[aria-invalid='true'],
+.terceros-form select[aria-invalid='true'] {
+    border-color: #d98b8b;
+    background: #fffafa;
+}
+
+.terceros-form input[aria-invalid='true']:focus,
+.terceros-form select[aria-invalid='true']:focus {
+    border-color: #c56565;
+    box-shadow: 0 0 0 3px rgba(197, 101, 101, 0.15);
+}
+
 @media (max-width: 720px) {
     .terceros-heading {
         align-items: flex-start;

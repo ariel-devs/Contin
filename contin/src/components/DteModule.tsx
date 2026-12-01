@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { apiRequest } from '../services/accountingApi'
+import { apiRequest, HttpError } from '../services/accountingApi'
 import type { Company, Dte, LoginSession, Tercero } from '../types/accounting'
 import { formatDate, formatMoney } from '../utils/format'
 import { Icon } from './Icon'
@@ -8,7 +8,8 @@ import './DteModule.css'
 type DteDraft = {
   idTercero: string
   tipoDte: Dte['tipoDte']
-  numeroControl: string
+  codigoEstablecimiento: string
+  correlativo: string
   codigoGeneracion: string
   selloRecepcion: string
   fechaEmision: string
@@ -21,7 +22,8 @@ type DteDraft = {
 const emptyDraft: DteDraft = {
   idTercero: '',
   tipoDte: 'CCF',
-  numeroControl: '',
+  codigoEstablecimiento: 'M001P001',
+  correlativo: '',
   codigoGeneracion: '',
   selloRecepcion: '',
   fechaEmision: '',
@@ -31,12 +33,22 @@ const emptyDraft: DteDraft = {
   total: '',
 }
 
+const tipoDteCodigo: Record<Dte['tipoDte'], string> = {
+  FACTURA: '01',
+  CCF: '03',
+  NC: '05',
+  ND: '06',
+  RETENCION: '07',
+  EXPORTACION: '11',
+  SUJETO_EXCLUIDO: '14',
+}
+
 const tipoDteLabel: Record<Dte['tipoDte'], string> = {
   FACTURA: 'Factura',
-  CCF: 'CCF',
+  CCF: 'Comprobante de Crédito Fiscal',
   NC: 'Nota de Crédito',
   ND: 'Nota de Débito',
-  RETENCION: 'Retención',
+  RETENCION: 'Comprobante de Retención',
   SUJETO_EXCLUIDO: 'Sujeto Excluido',
   EXPORTACION: 'Exportación',
 }
@@ -67,6 +79,72 @@ const estadoClass: Record<Dte['estadoTransmision'], string> = {
   CONTINGENCIA: 'contingencia',
 }
 
+// Código de establecimiento: 8 caracteres alfanuméricos
+function formatCodigoEstablecimiento(value: string): string {
+  return value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8)
+}
+
+// Correlativo: 15 dígitos
+function formatCorrelativo(value: string): string {
+  return value.replace(/\D/g, '').slice(0, 15)
+}
+
+// Código de generación: UUID v4 (8-4-4-4-12), solo hexadecimal
+function formatCodigoGeneracionInput(value: string): string {
+  const hex = value.replace(/[^0-9A-Fa-f]/g, '').toUpperCase().slice(0, 32)
+  const parts: string[] = []
+  if (hex.length > 0) parts.push(hex.slice(0, 8))
+  if (hex.length > 8) parts.push(hex.slice(8, 12))
+  if (hex.length > 12) parts.push(hex.slice(12, 16))
+  if (hex.length > 16) parts.push(hex.slice(16, 20))
+  if (hex.length > 20) parts.push(hex.slice(20, 32))
+  return parts.join('-')
+}
+
+function esCodigoGeneracionValido(value: string): boolean {
+  return /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(value)
+}
+
+function esSelloValido(value: string): boolean {
+  return value.length === 40 && /^[A-Za-z0-9]{40}$/.test(value)
+}
+
+// Monto: solo dígitos y un punto decimal, máximo 2 decimales
+function formatMontoInput(value: string): string {
+  let cleaned = value.replace(/[^\d.]/g, '')
+  const firstDot = cleaned.indexOf('.')
+  if (firstDot !== -1) {
+    cleaned =
+      cleaned.slice(0, firstDot + 1) +
+      cleaned.slice(firstDot + 1).replace(/\./g, '')
+  }
+  if (firstDot !== -1) {
+    const [whole, decimals] = cleaned.split('.')
+    cleaned = `${whole.slice(0, 10)}.${(decimals ?? '').slice(0, 2)}`
+  } else {
+    cleaned = cleaned.slice(0, 10)
+  }
+  return cleaned
+}
+
+// Convierte un string de monto a número de forma segura
+function parseMonto(value: string): number {
+  const num = Number(value.replace(',', '.'))
+  return Number.isFinite(num) ? num : 0
+}
+
+// Arma el número de control completo a partir del tipo, establecimiento y correlativo
+function buildNumeroControl(
+  tipoDte: Dte['tipoDte'],
+  codigoEstablecimiento: string,
+  correlativo: string,
+): string {
+  const codigo = tipoDteCodigo[tipoDte]
+  const est = codigoEstablecimiento.trim().toUpperCase()
+  const corr = correlativo.padStart(15, '0')
+  return `DTE-${codigo}-${est}-${corr}`
+}
+
 function DteModule({
   session,
   company,
@@ -82,6 +160,7 @@ function DteModule({
   const [filterEstado, setFilterEstado] = useState<'TODOS' | Dte['estadoTransmision']>('TODOS')
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [draft, setDraft] = useState<DteDraft>(emptyDraft)
+  const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [formError, setFormError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -132,8 +211,91 @@ function DteModule({
     })
   }, [dtes, search, filterEstado])
 
+  const numeroControl = useMemo(
+    () => buildNumeroControl(draft.tipoDte, draft.codigoEstablecimiento, draft.correlativo),
+    [draft.tipoDte, draft.codigoEstablecimiento, draft.correlativo],
+  )
+
+  const duplicadoNumeroControl = useMemo(() => {
+    if (!draft.correlativo.trim()) return null
+    return dtes.find((d) => d.numeroControl === numeroControl) ?? null
+  }, [dtes, numeroControl, draft.correlativo])
+
+  const duplicadoCodigoGeneracion = useMemo(() => {
+    const codigo = draft.codigoGeneracion.trim().toUpperCase()
+    if (!codigo) return null
+    return dtes.find((d) => d.codigoGeneracion.trim().toUpperCase() === codigo) ?? null
+  }, [draft.codigoGeneracion, dtes])
+
+  const codigoEstablecimientoValido =
+    draft.codigoEstablecimiento.trim().length === 8 &&
+    /^[A-Za-z0-9]{8}$/.test(draft.codigoEstablecimiento.trim())
+  const correlativoValido =
+    draft.correlativo.trim().length > 0 && /^\d{1,15}$/.test(draft.correlativo.trim())
+  const codigoGeneracionValido = esCodigoGeneracionValido(draft.codigoGeneracion)
+  const selloValido = !draft.selloRecepcion || esSelloValido(draft.selloRecepcion)
+  const fechaValida = Boolean(draft.fechaEmision)
+
+  const montosValidos = useMemo(() => {
+    const gravado = parseMonto(draft.montoGravado)
+    const exento = parseMonto(draft.montoExento)
+    const iva = parseMonto(draft.iva)
+    const total = parseMonto(draft.total)
+    return (
+      gravado >= 0 &&
+      exento >= 0 &&
+      iva >= 0 &&
+      total >= 0 &&
+      Math.abs(gravado + exento + iva - total) < 0.01
+    )
+  }, [draft.montoGravado, draft.montoExento, draft.iva, draft.total])
+
+  const fieldErrors = {
+    codigoEstablecimiento:
+      touched.codigoEstablecimiento && !draft.codigoEstablecimiento.trim()
+        ? 'El código de establecimiento es obligatorio.'
+        : touched.codigoEstablecimiento && !codigoEstablecimientoValido
+          ? 'El código de establecimiento debe tener 8 caracteres alfanuméricos (ej. M001P001).'
+          : '',
+    correlativo:
+      touched.correlativo && !draft.correlativo.trim()
+        ? 'El correlativo es obligatorio.'
+        : touched.correlativo && !correlativoValido
+          ? 'El correlativo debe ser numérico (hasta 15 dígitos).'
+          : duplicadoNumeroControl
+            ? `Ya existe un DTE con ese número de control: «${duplicadoNumeroControl.numeroControl}».`
+            : '',
+    codigoGeneracion: duplicadoCodigoGeneracion
+      ? `Ya existe un DTE con ese código de generación: «${duplicadoCodigoGeneracion.codigoGeneracion}».`
+      : touched.codigoGeneracion && !draft.codigoGeneracion.trim()
+        ? 'El código de generación es obligatorio.'
+        : touched.codigoGeneracion && !codigoGeneracionValido
+          ? 'El código de generación debe ser un UUID de 36 caracteres (8-4-4-4-12).'
+          : '',
+    selloRecepcion:
+      touched.selloRecepcion && draft.selloRecepcion && !selloValido
+        ? 'El sello de recepción debe tener 40 caracteres alfanuméricos.'
+        : '',
+    fechaEmision: touched.fechaEmision && !fechaValida
+      ? 'La fecha de emisión es obligatoria.'
+      : '',
+    montoGravado:
+      touched.montoGravado && draft.montoGravado && parseMonto(draft.montoGravado) < 0
+        ? 'El monto no puede ser negativo.'
+        : '',
+    total:
+      touched.total && draft.total && !montosValidos
+        ? 'El total no coincide con gravado + exento + IVA.'
+        : '',
+  }
+
+  function markTouched(field: string) {
+    setTouched((current) => (current[field] ? current : { ...current, [field]: true }))
+  }
+
   function openCreateForm() {
     setDraft(emptyDraft)
+    setTouched({})
     setFormError('')
     setIsFormOpen(true)
   }
@@ -141,27 +303,25 @@ function DteModule({
   function closeForm() {
     setIsFormOpen(false)
     setFormError('')
+    setTouched({})
   }
 
-  // IVA autocalculado visualmente cuando cambia el monto gravado
   function handleMontoGravadoChange(value: string) {
-    const normalized = value.replace(',', '.')
-    const num = Number(normalized)
+    const num = parseMonto(value)
     const patch: Partial<DteDraft> = { montoGravado: value }
-    if (Number.isFinite(num) && num >= 0) {
+    if (num >= 0) {
       const iva = (num * 0.13).toFixed(2)
       patch.iva = iva
-      const exento = Number(draft.montoExento.replace(',', '.')) || 0
+      const exento = parseMonto(draft.montoExento)
       patch.total = (num + Number(iva) + exento).toFixed(2)
     }
     setDraft((current) => ({ ...current, ...patch }))
   }
 
   function handleMontoExentoChange(value: string) {
-    const normalized = value.replace(',', '.')
-    const num = Number(normalized) || 0
-    const gravado = Number(draft.montoGravado.replace(',', '.')) || 0
-    const iva = Number(draft.iva.replace(',', '.')) || 0
+    const num = parseMonto(value)
+    const gravado = parseMonto(draft.montoGravado)
+    const iva = parseMonto(draft.iva)
     setDraft((current) => ({
       ...current,
       montoExento: value,
@@ -169,36 +329,65 @@ function DteModule({
     }))
   }
 
+  function validateDraft(): string | null {
+    if (!draft.codigoEstablecimiento.trim()) {
+      return 'El código de establecimiento es obligatorio.'
+    }
+    if (!codigoEstablecimientoValido) {
+      return 'El código de establecimiento debe tener 8 caracteres alfanuméricos (ej. M001P001).'
+    }
+    if (!draft.correlativo.trim()) {
+      return 'El correlativo es obligatorio.'
+    }
+    if (!correlativoValido) {
+      return 'El correlativo debe ser numérico (hasta 15 dígitos).'
+    }
+    if (duplicadoNumeroControl) {
+      return `Ya existe un DTE con ese número de control: «${duplicadoNumeroControl.numeroControl}».`
+    }
+    if (!draft.codigoGeneracion.trim()) {
+      return 'El código de generación es obligatorio.'
+    }
+    if (!codigoGeneracionValido) {
+      return 'El código de generación debe ser un UUID de 36 caracteres (8-4-4-4-12).'
+    }
+    if (duplicadoCodigoGeneracion) {
+      return `Ya existe un DTE con ese código de generación: «${duplicadoCodigoGeneracion.codigoGeneracion}».`
+    }
+    if (!draft.fechaEmision) {
+      return 'La fecha de emisión es obligatoria.'
+    }
+    if (draft.selloRecepcion && !selloValido) {
+      return 'El sello de recepción debe tener 40 caracteres alfanuméricos.'
+    }
+    if (!montosValidos) {
+      return 'El total no coincide con gravado + exento + IVA.'
+    }
+    return null
+  }
+
   async function saveDte(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFormError('')
-
-    if (!draft.numeroControl.trim()) {
-      setFormError('El número de control es obligatorio.')
-      return
-    }
-    if (!draft.codigoGeneracion.trim()) {
-      setFormError('El código de generación es obligatorio.')
-      return
-    }
-    if (!draft.fechaEmision) {
-      setFormError('La fecha de emisión es obligatoria.')
-      return
-    }
-    if (draft.selloRecepcion && draft.selloRecepcion.length !== 40) {
-      setFormError('El sello de recepción debe tener 40 caracteres.')
+    setTouched({
+      codigoEstablecimiento: true,
+      correlativo: true,
+      codigoGeneracion: true,
+      selloRecepcion: true,
+      fechaEmision: true,
+      montoGravado: true,
+      total: true,
+    })
+    const validationError = validateDraft()
+    if (validationError) {
+      setFormError(validationError)
       return
     }
 
-    const gravado = Number(draft.montoGravado.replace(',', '.')) || 0
-    const exento = Number(draft.montoExento.replace(',', '.')) || 0
-    const iva = Number(draft.iva.replace(',', '.')) || 0
-    const total = Number(draft.total.replace(',', '.')) || 0
-
-    if (gravado < 0 || exento < 0 || iva < 0 || total < 0) {
-      setFormError('Los montos no pueden ser negativos.')
-      return
-    }
+    const gravado = parseMonto(draft.montoGravado)
+    const exento = parseMonto(draft.montoExento)
+    const iva = parseMonto(draft.iva)
+    const total = parseMonto(draft.total)
 
     setIsSaving(true)
     try {
@@ -207,7 +396,7 @@ function DteModule({
         body: JSON.stringify({
           idTercero: draft.idTercero ? Number(draft.idTercero) : null,
           tipoDte: draft.tipoDte,
-          numeroControl: draft.numeroControl.trim(),
+          numeroControl,
           codigoGeneracion: draft.codigoGeneracion.trim(),
           selloRecepcion: draft.selloRecepcion.trim() || null,
           fechaEmision: draft.fechaEmision,
@@ -223,9 +412,13 @@ function DteModule({
       setIsLoading(true)
       setRefreshKey((key) => key + 1)
     } catch (error) {
-      setFormError(
-        error instanceof Error ? error.message : 'No fue posible registrar el DTE.',
-      )
+      if (error instanceof HttpError && error.status === 409) {
+        setFormError(error.message)
+      } else {
+        setFormError(
+          error instanceof Error ? error.message : 'No fue posible registrar el DTE.',
+        )
+      }
     } finally {
       setIsSaving(false)
     }
@@ -252,8 +445,7 @@ function DteModule({
         <div>
           <strong>Registra aquí los DTE recibidos de tus proveedores</strong> para respaldar el
           IVA Crédito Fiscal. Las partidas con cuenta <strong>110801</strong> requerirán un DTE
-          asociado. Si aún no estás inscrito como emisor, este módulo también te permite
-          almacenar la estructura de tus DTE de venta sin transmitirlos a Hacienda.
+          asociado. Cada tipo de DTE tiene su propio correlativo independiente.
         </div>
       </div>
 
@@ -280,7 +472,7 @@ function DteModule({
         <label className="dte-search">
           <Icon name="search" size={17} />
           <input
-            aria-label="Buscar DTE por número de control, código de generación o tercero"
+            aria-label="Buscar DTE"
             placeholder="Buscar por número, código o tercero"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -422,10 +614,7 @@ function DteModule({
               <div>
                 <span className="section-eyebrow">DOCUMENTO TRIBUTARIO</span>
                 <h2 id="dte-form-title">Registrar DTE</h2>
-                <p>
-                  Ingresa los datos del documento. El IVA se calcula automáticamente al 13%
-                  sobre el monto gravado.
-                </p>
+                <p>El IVA se calcula automáticamente al 13% sobre el monto gravado.</p>
               </div>
               <button
                 className="dte-modal-close"
@@ -436,24 +625,27 @@ function DteModule({
                 <Icon name="close" size={18} />
               </button>
             </header>
-            <form className="dte-form" onSubmit={(event) => void saveDte(event)}>
+            <form className="dte-form" onSubmit={(event) => void saveDte(event)} noValidate>
               <p className="dte-form-section-title">Datos del documento</p>
 
-              <label>
+              <label className="dte-form-full">
                 Tipo de DTE
                 <select
                   value={draft.tipoDte}
-                  onChange={(event) =>
-                    setDraft({ ...draft, tipoDte: event.target.value as Dte['tipoDte'] })
-                  }
+                  onChange={(event) => {
+                    setDraft({
+                      ...draft,
+                      tipoDte: event.target.value as Dte['tipoDte'],
+                    })
+                  }}
                 >
-                  <option value="CCF">Comprobante de Crédito Fiscal</option>
-                  <option value="FACTURA">Factura</option>
-                  <option value="NC">Nota de Crédito</option>
-                  <option value="ND">Nota de Débito</option>
-                  <option value="RETENCION">Comprobante de Retención</option>
-                  <option value="SUJETO_EXCLUIDO">Sujeto Excluido</option>
-                  <option value="EXPORTACION">Exportación</option>
+                  <option value="FACTURA">Factura (01)</option>
+                  <option value="CCF">Comprobante de Crédito Fiscal (03)</option>
+                  <option value="NC">Nota de Crédito (05)</option>
+                  <option value="ND">Nota de Débito (06)</option>
+                  <option value="RETENCION">Comprobante de Retención (07)</option>
+                  <option value="EXPORTACION">Exportación (11)</option>
+                  <option value="SUJETO_EXCLUIDO">Sujeto Excluido (14)</option>
                 </select>
               </label>
 
@@ -461,38 +653,86 @@ function DteModule({
                 Fecha de emisión <span aria-hidden="true">*</span>
                 <input
                   type="date"
-                  required
                   value={draft.fechaEmision}
-                  onChange={(event) => setDraft({ ...draft, fechaEmision: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, fechaEmision: event.target.value })
+                  }
+                  onBlur={() => markTouched('fechaEmision')}
+                  aria-invalid={Boolean(fieldErrors.fechaEmision)}
                 />
+                <small className={fieldErrors.fechaEmision ? 'dte-field-error' : undefined}>
+                  {fieldErrors.fechaEmision || 'Fecha del documento original.'}
+                </small>
+              </label>
+
+              <label>
+                Código de establecimiento <span aria-hidden="true">*</span>
+                <input
+                  maxLength={8}
+                  value={draft.codigoEstablecimiento}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      codigoEstablecimiento: formatCodigoEstablecimiento(event.target.value),
+                    })
+                  }
+                  onBlur={() => markTouched('codigoEstablecimiento')}
+                  placeholder="M001P001"
+                  aria-invalid={Boolean(fieldErrors.codigoEstablecimiento)}
+                />
+                <small
+                  className={
+                    fieldErrors.codigoEstablecimiento ? 'dte-field-error' : undefined
+                  }
+                >
+                  {fieldErrors.codigoEstablecimiento || '8 caracteres (ej. M001P001).'}
+                </small>
               </label>
 
               <label className="dte-form-full">
-                Número de control <span aria-hidden="true">*</span>
+                Correlativo <span aria-hidden="true">*</span>
                 <input
-                  required
-                  maxLength={50}
-                  value={draft.numeroControl}
+                  maxLength={15}
+                  value={draft.correlativo}
                   onChange={(event) =>
-                    setDraft({ ...draft, numeroControl: event.target.value })
+                    setDraft({ ...draft, correlativo: formatCorrelativo(event.target.value) })
                   }
-                  placeholder="Ej. DTE-01-M001-000000000000001"
+                  onBlur={() => markTouched('correlativo')}
+                  placeholder="000000000000001"
+                  aria-invalid={Boolean(fieldErrors.correlativo)}
                 />
-                <small>Número de control del DTE (hasta 50 caracteres).</small>
+                <small className={fieldErrors.correlativo ? 'dte-field-error' : undefined}>
+                  {fieldErrors.correlativo ||
+                    'Solo números. Se rellena con ceros a la izquierda hasta 15 dígitos.'}
+                </small>
               </label>
+
+              <div className="dte-control-preview">
+                <span>Número de control:</span>
+                <strong>{numeroControl}</strong>
+              </div>
 
               <label className="dte-form-full">
                 Código de generación <span aria-hidden="true">*</span>
                 <input
-                  required
-                  maxLength={50}
+                  maxLength={36}
                   value={draft.codigoGeneracion}
                   onChange={(event) =>
-                    setDraft({ ...draft, codigoGeneracion: event.target.value })
+                    setDraft({
+                      ...draft,
+                      codigoGeneracion: formatCodigoGeneracionInput(event.target.value),
+                    })
                   }
-                  placeholder="Ej. 8F3B2A1C-9D4E-4F5A-8B6C-7D8E9F0A1B2C"
+                  onBlur={() => markTouched('codigoGeneracion')}
+                  placeholder="C6A9868C-028D-421B-A9A0-36274CECC2C7"
+                  aria-invalid={Boolean(fieldErrors.codigoGeneracion)}
                 />
-                <small>UUID del documento (hasta 50 caracteres).</small>
+                <small
+                  className={fieldErrors.codigoGeneracion ? 'dte-field-error' : undefined}
+                >
+                  {fieldErrors.codigoGeneracion ||
+                    'UUID de 36 caracteres (8-4-4-4-12). Solo hexadecimal (0-9, A-F).'}
+                </small>
               </label>
 
               <label className="dte-form-full">
@@ -501,13 +741,18 @@ function DteModule({
                   maxLength={40}
                   value={draft.selloRecepcion}
                   onChange={(event) =>
-                    setDraft({ ...draft, selloRecepcion: event.target.value })
+                    setDraft({
+                      ...draft,
+                      selloRecepcion: event.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 40),
+                    })
                   }
+                  onBlur={() => markTouched('selloRecepcion')}
                   placeholder="Sello de 40 caracteres (opcional)"
+                  aria-invalid={Boolean(fieldErrors.selloRecepcion)}
                 />
-                <small>
-                  Si el proveedor ya transmitió el DTE a Hacienda, pega aquí el sello de
-                  recepción (40 caracteres).
+                <small className={fieldErrors.selloRecepcion ? 'dte-field-error' : undefined}>
+                  {fieldErrors.selloRecepcion ||
+                    'Si el proveedor ya transmitió el DTE, pega aquí el sello de 40 caracteres.'}
                 </small>
               </label>
 
@@ -536,13 +781,18 @@ function DteModule({
               <label>
                 Monto gravado <span aria-hidden="true">*</span>
                 <input
-                  required
                   inputMode="decimal"
                   value={draft.montoGravado}
-                  onChange={(event) => handleMontoGravadoChange(event.target.value)}
+                  onChange={(event) =>
+                    handleMontoGravadoChange(formatMontoInput(event.target.value))
+                  }
+                  onBlur={() => markTouched('montoGravado')}
                   placeholder="0.00"
+                  aria-invalid={Boolean(fieldErrors.montoGravado)}
                 />
-                <small>Base sin IVA. El IVA se calcula al 13%.</small>
+                <small className={fieldErrors.montoGravado ? 'dte-field-error' : undefined}>
+                  {fieldErrors.montoGravado || 'Base sin IVA. El IVA se calcula al 13%.'}
+                </small>
               </label>
 
               <label>
@@ -550,7 +800,9 @@ function DteModule({
                 <input
                   inputMode="decimal"
                   value={draft.montoExento}
-                  onChange={(event) => handleMontoExentoChange(event.target.value)}
+                  onChange={(event) =>
+                    handleMontoExentoChange(formatMontoInput(event.target.value))
+                  }
                   placeholder="0.00"
                 />
               </label>
@@ -560,7 +812,9 @@ function DteModule({
                 <input
                   inputMode="decimal"
                   value={draft.iva}
-                  onChange={(event) => setDraft({ ...draft, iva: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, iva: formatMontoInput(event.target.value) })
+                  }
                   placeholder="0.00"
                 />
               </label>
@@ -570,14 +824,21 @@ function DteModule({
                 <input
                   inputMode="decimal"
                   value={draft.total}
-                  onChange={(event) => setDraft({ ...draft, total: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, total: formatMontoInput(event.target.value) })
+                  }
+                  onBlur={() => markTouched('total')}
                   placeholder="0.00"
+                  aria-invalid={Boolean(fieldErrors.total)}
                 />
+                <small className={fieldErrors.total ? 'dte-field-error' : undefined}>
+                  {fieldErrors.total || 'Debe coincidir con gravado + exento + IVA.'}
+                </small>
               </label>
 
               <p className="dte-hint">
-                El monto total debe coincidir con el documento físico o PDF recibido del
-                proveedor. Si hay diferencias, el IVA Crédito podría ser rechazado.
+                El número de control se arma automáticamente con el tipo de DTE, el código de
+                establecimiento y el correlativo. Cada tipo tiene su propia serie correlativa.
               </p>
 
               {formError && (

@@ -488,6 +488,43 @@
     line-height: 1.5;
 }
 
+.dte-form small.dte-field-error {
+    color: #a54747;
+    font-weight: 500;
+}
+
+.dte-form input[aria-invalid='true'],
+.dte-form select[aria-invalid='true'] {
+    border-color: #d98b8b;
+    background: #fffafa;
+}
+
+.dte-form input[aria-invalid='true']:focus,
+.dte-form select[aria-invalid='true']:focus {
+    border-color: #c56565;
+    box-shadow: 0 0 0 3px rgba(197, 101, 101, 0.15);
+}
+
+.dte-control-preview {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px dashed #d6e4f0;
+    border-radius: 6px;
+    background: #f8fbfd;
+    color: #3d5a78;
+    font-size: 11px;
+}
+
+.dte-control-preview strong {
+    color: #294d77;
+    font-family: 'DM Mono', 'Courier New', monospace;
+    font-size: 11px;
+    letter-spacing: 0.3px;
+}
+
 @media (max-width: 720px) {
     .dte-heading {
         align-items: flex-start;
