@@ -29,6 +29,7 @@ import BalanceModule from './BalanceModule'
 import IvaModule from './IvaModule'
 import CierreModule from './CierreModule'
 import DeclaracionIvaModule from './DeclaracionIvaModule'
+import SettingsModule from './SettingsModule'
 import './AccountingApp.css'
 
 const menuItems: { label: string; slug: string; icon: IconName }[] = [
@@ -79,6 +80,7 @@ function AccountingApp({
   const [isLoadingBooks, setIsLoadingBooks] = useState(false)
   const [isLoadingDashboard, setIsLoadingDashboard] = useState(false)
   const [error, setError] = useState('')
+  const [userEmail, setUserEmail] = useState(session.user.correo)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const navigate = useNavigate()
@@ -303,7 +305,7 @@ function AccountingApp({
             {!sidebarCollapsed && (
               <span className="sidebar-user-copy">
                 <strong>{session.user.nombre}</strong>
-                <span>{session.user.correo}</span>
+                <span>{userEmail}</span>
               </span>
             )}
           </div>
@@ -585,6 +587,8 @@ function AccountingApp({
                     ) : (
                       <SelectPeriod />
                     )
+                  ) : activeSection === 'configuracion' ? (
+                    <SettingsModule session={session} onEmailUpdated={setUserEmail} />
                   ) : (
                     <ComingSoon title={pageTitle} />
                   )

@@ -574,6 +574,179 @@ app.post('/api/auth/login', loginRateLimit, async (request, response) => {
   }
 })
 
+app.patch('/api/auth/password', authenticate, async (request, response) => {
+  const body: unknown = request.body
+  if (typeof body !== 'object' || body === null) {
+    response.status(400).json({ message: 'Ingresa tu contraseña actual y la nueva.' })
+    return
+  }
+
+  const { currentPassword, newPassword } = body as {
+    currentPassword?: unknown
+    newPassword?: unknown
+  }
+
+  if (typeof currentPassword !== 'string' || currentPassword.length === 0) {
+    response.status(400).json({ message: 'Ingresa tu contraseña actual.' })
+    return
+  }
+  if (currentPassword.length > 1024) {
+    response
+      .status(400)
+      .json({ message: 'La contraseña actual no puede exceder 1024 caracteres.' })
+    return
+  }
+
+  if (typeof newPassword !== 'string' || newPassword.length < 8) {
+    response
+      .status(400)
+      .json({ message: 'La nueva contraseña debe tener al menos 8 caracteres.' })
+    return
+  }
+  if (newPassword.length > 1024) {
+    response
+      .status(400)
+      .json({ message: 'La nueva contraseña no puede exceder 1024 caracteres.' })
+    return
+  }
+  if (!/[A-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
+    response.status(400).json({
+      message: 'La nueva contraseña debe incluir al menos una mayúscula y un número.',
+    })
+    return
+  }
+  if (newPassword === currentPassword) {
+    response
+      .status(400)
+      .json({ message: 'La nueva contraseña debe ser diferente a la actual.' })
+    return
+  }
+
+  const userId = request.authenticatedUserId
+  if (typeof userId !== 'number') {
+    response.status(401).json({ message: 'La sesión no es válida.' })
+    return
+  }
+
+  try {
+    const connection = await database.connect()
+    const result = await connection
+      .request()
+      .input('id_usuario', sql.Int, userId)
+      .query<{ id_usuario: number; contrasena_hash: string }>(
+        `SELECT id_usuario, contrasena_hash
+         FROM dbo.USUARIO
+         WHERE id_usuario = @id_usuario`,
+      )
+
+    const user = result.recordset[0]
+    if (!user) {
+      response.status(401).json({ message: 'La sesión no es válida.' })
+      return
+    }
+
+    if (!(await verifyPassword(connection, user, currentPassword))) {
+      response.status(401).json({ message: 'La contraseña actual no es correcta.' })
+      return
+    }
+
+    const newHash = await bcrypt.hash(newPassword, 10)
+    await connection
+      .request()
+      .input('id_usuario', sql.Int, userId)
+      .input('contrasena_hash', sql.VarChar(255), newHash)
+      .query(
+        `UPDATE dbo.USUARIO
+         SET contrasena_hash = @contrasena_hash
+         WHERE id_usuario = @id_usuario`,
+      )
+
+    response.json({ message: 'Contraseña actualizada.' })
+  } catch (error) {
+    console.error('Error al cambiar la contraseña:', error)
+    response.status(500).json({ message: 'No fue posible actualizar la contraseña.' })
+  }
+})
+
+app.patch('/api/auth/email', authenticate, async (request, response) => {
+  const body: unknown = request.body
+  if (typeof body !== 'object' || body === null) {
+    response.status(400).json({ message: 'Ingresa el nuevo correo.' })
+    return
+  }
+
+  const { newEmail } = body as { newEmail?: unknown }
+
+  if (typeof newEmail !== 'string' || newEmail.trim().length === 0) {
+    response.status(400).json({ message: 'Ingresa el nuevo correo.' })
+    return
+  }
+
+  const normalizedEmail = newEmail.trim()
+  if (normalizedEmail.length > 150) {
+    response.status(400).json({ message: 'El correo no puede exceder 150 caracteres.' })
+    return
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    response.status(400).json({ message: 'Ingresa un correo electrónico válido.' })
+    return
+  }
+
+  const userId = request.authenticatedUserId
+  if (typeof userId !== 'number') {
+    response.status(401).json({ message: 'La sesión no es válida.' })
+    return
+  }
+
+  try {
+    const connection = await database.connect()
+
+    const duplicate = await connection
+      .request()
+      .input('correo', sql.VarChar(150), normalizedEmail)
+      .input('id_usuario', sql.Int, userId)
+      .query<{ total: number }>(
+        `SELECT COUNT(*) AS total
+         FROM dbo.USUARIO
+         WHERE correo = @correo AND id_usuario <> @id_usuario`,
+      )
+
+    if ((duplicate.recordset[0]?.total ?? 0) > 0) {
+      response.status(409).json({ message: 'Ese correo ya está registrado por otro usuario.' })
+      return
+    }
+
+    const result = await connection
+      .request()
+      .input('correo', sql.VarChar(150), normalizedEmail)
+      .input('id_usuario', sql.Int, userId)
+      .query<{ correo: string }>(
+        `UPDATE dbo.USUARIO
+         SET correo = @correo
+         OUTPUT INSERTED.correo
+         WHERE id_usuario = @id_usuario`,
+      )
+
+    if (result.recordset.length === 0) {
+      response.status(401).json({ message: 'La sesión no es válida.' })
+      return
+    }
+
+    response.json({ message: 'Correo actualizado.', correo: result.recordset[0].correo })
+  } catch (error) {
+    const dbError =
+      typeof error === 'object' && error !== null
+        ? (error as { number?: unknown }).number
+        : undefined
+    if (dbError === 2627 || dbError === 2601) {
+      response.status(409).json({ message: 'Ese correo ya está registrado por otro usuario.' })
+      return
+    }
+    console.error('Error al cambiar el correo:', error)
+    response.status(500).json({ message: 'No fue posible actualizar el correo.' })
+  }
+})
+
 /* ============================================================
    EMPRESAS
    ============================================================ */
