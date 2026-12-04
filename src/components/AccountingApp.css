@@ -198,21 +198,24 @@
 
 .sidebar-logout {
     display: flex;
-    min-height: 38px;
+    min-height: 40px;
     align-items: center;
     gap: 11px;
     padding: 0 11px;
-    border: 0;
+    border: 1px solid #f0e2e2;
     border-radius: 7px;
-    color: #7a8593;
-    background: transparent;
+    color: #9b4a4f;
+    background: #fdf7f7;
     font-size: 11px;
+    font-weight: 500;
     text-align: left;
+    transition: background 130ms ease, border-color 130ms ease;
 }
 
 .sidebar-logout:hover {
-    color: #a33e42;
-    background: #fbf3f3;
+    border-color: #e8c9c9;
+    color: #8a3a3f;
+    background: #fbeeee;
 }
 
 .workspace-main {
