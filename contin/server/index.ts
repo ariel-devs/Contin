@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import bcrypt from 'bcryptjs'
+import cors from 'cors'
 import express from 'express'
 import { rateLimit } from 'express-rate-limit'
 import helmet from 'helmet'
@@ -46,6 +47,25 @@ const database = new sql.ConnectionPool({
 
 const app = express()
 app.use(helmet())
+
+const allowedOrigins =
+  process.env.NODE_ENV === 'production'
+    ? (process.env.CORS_ORIGIN?.split(',') ?? [])
+    : ['http://localhost:5173', 'http://localhost:3000']
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true)
+        return
+      }
+      callback(new Error('Not allowed by CORS'))
+    },
+    credentials: true,
+  }),
+)
+
 app.use(express.json({ limit: '2mb' }))
 
 const loginRateLimit = rateLimit({
