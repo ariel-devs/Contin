@@ -53,6 +53,16 @@ function App() {
     setSession(null)
   }
 
+  function updateSessionEmail(correo: string) {
+    if (!session) return
+    const nextSession: LoginSession = {
+      ...session,
+      user: { ...session.user, correo },
+    }
+    sessionStorage.setItem(sessionStorageKey, JSON.stringify(nextSession))
+    setSession(nextSession)
+  }
+
   useEffect(() => {
     setUnauthorizedHandler(() => {
       signOut()
@@ -74,7 +84,7 @@ function App() {
             path="/app/mayor/*"
             element={
               session ? (
-                <AccountingApp session={session} onSignOut={signOut} />
+                <AccountingApp session={session} onSignOut={signOut} updateSessionEmail={updateSessionEmail} />
               ) : (
                 <Navigate to="/login" replace />
               )
@@ -84,7 +94,7 @@ function App() {
             path="/app/balance/*"
             element={
               session ? (
-                <AccountingApp session={session} onSignOut={signOut} />
+                <AccountingApp session={session} onSignOut={signOut} updateSessionEmail={updateSessionEmail} />
               ) : (
                 <Navigate to="/login" replace />
               )
@@ -94,7 +104,7 @@ function App() {
             path="/app/iva/*"
             element={
               session ? (
-                <AccountingApp session={session} onSignOut={signOut} />
+                <AccountingApp session={session} onSignOut={signOut} updateSessionEmail={updateSessionEmail} />
               ) : (
                 <Navigate to="/login" replace />
               )
@@ -104,7 +114,7 @@ function App() {
             path="/app/cierre/*"
             element={
               session ? (
-                <AccountingApp session={session} onSignOut={signOut} />
+                <AccountingApp session={session} onSignOut={signOut} updateSessionEmail={updateSessionEmail} />
               ) : (
                 <Navigate to="/login" replace />
               )
@@ -114,7 +124,7 @@ function App() {
             path="/*"
             element={
               session ? (
-                <AccountingApp session={session} onSignOut={signOut} />
+                <AccountingApp session={session} onSignOut={signOut} updateSessionEmail={updateSessionEmail} />
               ) : (
                 <Navigate to="/login" replace />
               )

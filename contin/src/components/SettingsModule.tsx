@@ -71,9 +71,11 @@ async function authPatch(
 function SettingsModule({
   session,
   onEmailUpdated,
+  updateSessionEmail,
 }: {
   session: LoginSession
   onEmailUpdated?: (correo: string) => void
+  updateSessionEmail?: (correo: string) => void
 }) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -186,6 +188,7 @@ function SettingsModule({
       const updatedEmail = result.correo ?? newEmail.trim()
       setDisplayedEmail(updatedEmail)
       onEmailUpdated?.(updatedEmail)
+      updateSessionEmail?.(updatedEmail)
       setNewEmail('')
       setEmailFieldError('')
       setEmailSuccess(result.message)

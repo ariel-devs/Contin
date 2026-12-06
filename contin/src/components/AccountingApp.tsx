@@ -63,9 +63,11 @@ function initials(name: string) {
 function AccountingApp({
   session,
   onSignOut,
+  updateSessionEmail,
 }: {
   session: LoginSession
   onSignOut: () => void
+  updateSessionEmail: (correo: string) => void
 }) {
   const [companies, setCompanies] = useState<Company[]>([])
   const [loadedBooks, setLoadedBooks] = useState<Book[]>([])
@@ -588,7 +590,11 @@ function AccountingApp({
                       <SelectPeriod />
                     )
                   ) : activeSection === 'configuracion' ? (
-                    <SettingsModule session={session} onEmailUpdated={setUserEmail} />
+                    <SettingsModule
+                      session={session}
+                      onEmailUpdated={setUserEmail}
+                      updateSessionEmail={updateSessionEmail}
+                    />
                   ) : (
                     <ComingSoon title={pageTitle} />
                   )
