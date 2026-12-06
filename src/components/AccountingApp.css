@@ -14,15 +14,18 @@
     border-right: 1px solid #e8ebf0;
     background: #fff;
     transition: width 180ms ease, transform 180ms ease;
+    overflow: hidden;
 }
 
 .sidebar-brand {
     display: flex;
     height: 42px;
+    flex: 0 0 auto;
     align-items: center;
     justify-content: space-between;
     padding: 0 7px;
 }
+
 
 .sidebar-logo {
     display: flex;
@@ -69,6 +72,7 @@
 
 .sidebar-company-label {
     min-height: 43px;
+    flex: 0 0 auto;
     display: flex;
     align-items: flex-end;
     padding: 0 10px 11px;
@@ -80,9 +84,27 @@
 
 .sidebar-nav {
     display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
     flex-direction: column;
     gap: 3px;
-    padding-top: 6px;
+    padding: 6px 4px 6px 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+    width: 6px;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: #d6dde5;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb:hover {
+    background: #b9c3ce;
 }
 
 .sidebar-link {
@@ -120,9 +142,10 @@
 
 .sidebar-bottom {
     display: flex;
+    flex: 0 0 auto;
     flex-direction: column;
     gap: 8px;
-    margin-top: auto;
+    margin-top: 8px;
     padding-top: 13px;
     border-top: 1px solid #edf0f4;
 }
@@ -175,21 +198,24 @@
 
 .sidebar-logout {
     display: flex;
-    min-height: 38px;
+    min-height: 40px;
     align-items: center;
     gap: 11px;
     padding: 0 11px;
-    border: 0;
+    border: 1px solid #f0e2e2;
     border-radius: 7px;
-    color: #7a8593;
-    background: transparent;
+    color: #9b4a4f;
+    background: #fdf7f7;
     font-size: 11px;
+    font-weight: 500;
     text-align: left;
+    transition: background 130ms ease, border-color 130ms ease;
 }
 
 .sidebar-logout:hover {
-    color: #a33e42;
-    background: #fbf3f3;
+    border-color: #e8c9c9;
+    color: #8a3a3f;
+    background: #fbeeee;
 }
 
 .workspace-main {
@@ -1035,6 +1061,16 @@
 }
 
 @media (max-width: 1120px) {
+    .sidebar {
+        width: 252px;
+        transform: translateX(-100%);
+        overflow-y: auto;
+    }
+
+    .sidebar-nav {
+        overflow-y: visible;
+    }
+
     .page-content {
         padding-right: 26px;
         padding-left: 26px;
@@ -1288,7 +1324,7 @@
     flex-direction: column;
 }
 
-.settings-card form > h2 + p {
+.settings-card form>h2+p {
     margin: 6px 0 22px;
     color: #8793a1;
     font-size: 11px;

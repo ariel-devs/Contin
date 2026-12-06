@@ -6,9 +6,13 @@ import { rateLimit } from 'express-rate-limit'
 import helmet from 'helmet'
 import jwt from 'jsonwebtoken'
 import { timingSafeEqual } from 'node:crypto'
-import sql from 'mssql/msnodesqlv8'
+import sql from 'mssql'
+const requiredEnvironmentVariables = ['DB_SERVER', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET'] as const
+import path from 'path'
+import { fileURLToPath } from 'url'
 
-const requiredEnvironmentVariables = ['DB_SERVER', 'JWT_SECRET'] as const
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
 
 for (const name of requiredEnvironmentVariables) {
   if (!process.env[name]) {
@@ -24,20 +28,17 @@ if (!jwtSecret || Buffer.byteLength(jwtSecret, 'utf8') < 32) {
 }
 
 const database = new sql.ConnectionPool({
-  driver: process.env.DB_ODBC_DRIVER ?? 'ODBC Driver 18 for SQL Server',
   server: process.env.DB_SERVER!,
+  port: Number(process.env.DB_PORT) || 1433,
   database: process.env.DB_DATABASE ?? 'SistemaContableDB',
-  ...(process.env.DB_INSTANCE
-    ? {}
-    : process.env.DB_PORT
-      ? { port: Number(process.env.DB_PORT) }
-      : {}),
+  user: process.env.DB_USER!,
+  password: process.env.DB_PASSWORD!,
   options: {
     encrypt: process.env.DB_ENCRYPT !== 'false',
     trustServerCertificate: process.env.DB_TRUST_SERVER_CERTIFICATE === 'true',
-    trustedConnection: true,
-    ...(process.env.DB_INSTANCE ? { instanceName: process.env.DB_INSTANCE } : {}),
   },
+  connectionTimeout: 30_000,
+  requestTimeout: 30_000,
   pool: {
     max: 10,
     min: 0,
@@ -4040,6 +4041,13 @@ app.get(
     }
   },
 )
+
+const distPath = path.join(__dirname, '../dist')
+app.use(express.static(distPath))
+
+app.get('/{*splat}', (_req, res) => {
+  res.sendFile(path.join(distPath, 'index.html'))
+})
 
 const port = Number(process.env.PORT ?? 3000)
 app.listen(port, () => {
