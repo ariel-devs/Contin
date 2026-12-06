@@ -194,38 +194,3 @@ export async function getLibroIva(
   if (params.id_empresa !== undefined) search.set('id_empresa', String(params.id_empresa))
   return apiRequest<IvaReporteData>(token, `/api/reportes/iva?${search.toString()}`)
 }
-
-export type CierreParams = {
-  fecha_inicio: string
-  fecha_fin: string
-  id_empresa?: number
-}
-
-export type CierrePartida = {
-  id: number
-  numero: number
-  fecha: string
-  concepto: string
-  monto: number
-}
-
-export type CierreData = {
-  resumen: {
-    totalIngresos: number
-    totalGastos: number
-    utilidadPerdida: number
-  }
-  partidas: CierrePartida[]
-}
-
-export async function getPartidasCierre(
-  token: string,
-  params: CierreParams,
-): Promise<CierreData> {
-  const search = new URLSearchParams({
-    fecha_inicio: params.fecha_inicio,
-    fecha_fin: params.fecha_fin,
-  })
-  if (params.id_empresa !== undefined) search.set('id_empresa', String(params.id_empresa))
-  return apiRequest<CierreData>(token, `/api/reportes/partidas-cierre?${search.toString()}`)
-}

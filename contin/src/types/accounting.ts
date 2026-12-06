@@ -165,8 +165,3 @@ export type DashboardData = {
     concepto: string
   }[]
 }
-
-export type ApiError = Error & {
-  status: number
-  code?: string
-}

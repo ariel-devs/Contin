@@ -41,8 +41,3 @@ export function formatShortDate(value: string | null | undefined): string {
     year: 'numeric',
   }).format(date)
 }
-
-export function formatIsoDate(value: string | null | undefined): string {
-  if (!value) return ''
-  return value.slice(0, 10)
-}
