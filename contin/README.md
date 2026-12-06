@@ -75,8 +75,39 @@ restablecerse manualmente. La sesión se conserva en `sessionStorage` durante la
 pestaña actual, se descarta al cerrar sesión o cerrar la pestaña, y el token JWT
 vence después de una hora.
 
+## API Endpoints
+
+- `POST /api/auth/login`: inicia sesión con `{ "correo": "...", "contrasena": "..." }`.
+  Devuelve un token JWT.
+- `PATCH /api/auth/password`: cambia la contraseña del usuario autenticado.
+  Requiere JWT (`Authorization: Bearer <token>`) y body
+  `{ "currentPassword": "...", "newPassword": "..." }`. La nueva contraseña debe
+  tener al menos 8 caracteres, una mayúscula y un número.
+- `PATCH /api/auth/email`: cambia el correo del usuario autenticado.
+  Requiere JWT y body `{ "newEmail": "..." }`. El correo debe ser válido y único.
+
+## Seguridad
+
+- JWT con expiración de una hora.
+- Contraseñas almacenadas con bcrypt (costo 10); nunca en texto plano.
+- Rate limiting por IP: login 10 intentos / 15 minutos; cambio de contraseña y
+  cambio de correo 5 intentos / 15 minutos.
+- CORS restrictivo: en desarrollo se permiten `http://localhost:5173` y
+  `http://localhost:3000`; en producción, los orígenes definidos en
+  `CORS_ORIGIN` (separados por coma).
+- Secretos y credenciales solo en `.env` (no hardcodeados). `.env` está ignorado
+  por git; genera `JWT_SECRET` con `openssl rand -hex 32`.
+- Cabeceras HTTP reforzadas con Helmet.
+
 ## Comandos
 
 - `npm run dev`: inicia API y frontend.
 - `npm run build`: verifica TypeScript del frontend y backend y genera el build.
 - `npm run lint`: ejecuta ESLint.
+
+## Deuda técnica conocida
+
+- Sin tests unitarios (pendiente).
+- El correo del sidebar no persiste tras un F5: se actualiza en caliente, pero
+  `App.tsx`/`sessionStorage` conservan el valor anterior hasta reiniciar sesión.
+- "Ajuste" pendiente de definición funcional.
