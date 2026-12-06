@@ -75,6 +75,14 @@ const loginRateLimit = rateLimit({
   legacyHeaders: false,
 })
 
+const sensitiveRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Demasiados intentos. Intenta de nuevo en 15 minutos.' },
+})
+
 const bcryptHashPattern = /^\$2[ab]\$\d{2}\$[./A-Za-z0-9]{53}$/
 
 // Patrón heredado para terceros (DUI con guiones). NO se usa para empresas.
@@ -594,7 +602,7 @@ app.post('/api/auth/login', loginRateLimit, async (request, response) => {
   }
 })
 
-app.patch('/api/auth/password', authenticate, async (request, response) => {
+app.patch('/api/auth/password', sensitiveRateLimit, authenticate, async (request, response) => {
   const body: unknown = request.body
   if (typeof body !== 'object' || body === null) {
     response.status(400).json({ message: 'Ingresa tu contraseña actual y la nueva.' })
@@ -688,7 +696,7 @@ app.patch('/api/auth/password', authenticate, async (request, response) => {
   }
 })
 
-app.patch('/api/auth/email', authenticate, async (request, response) => {
+app.patch('/api/auth/email', sensitiveRateLimit, authenticate, async (request, response) => {
   const body: unknown = request.body
   if (typeof body !== 'object' || body === null) {
     response.status(400).json({ message: 'Ingresa el nuevo correo.' })
