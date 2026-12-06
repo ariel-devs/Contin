@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { apiRequest } from '../services/accountingApi'
 import type { Book, Company, LoginSession } from '../types/accounting'
 import { formatMoney, formatShortDate } from '../utils/format'
@@ -38,7 +38,7 @@ function CierreModule({
   const [error, setError] = useState('')
   const [exito, setExito] = useState('')
 
-  const cargarDatos = async (fechaIni: string, fechaFin: string) => {
+  const cargarDatos = useCallback(async (fechaIni: string, fechaFin: string) => {
     setIsLoading(true)
     setError('')
     try {
@@ -55,13 +55,15 @@ function CierreModule({
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [company.id, session])
 
   useEffect(() => {
-    if (initialDesde && initialHasta) {
+    if (!initialDesde || !initialHasta) return
+    const timeoutId = window.setTimeout(() => {
       void cargarDatos(initialDesde, initialHasta)
-    }
-  }, [company.id, session, initialDesde, initialHasta])
+    }, 0)
+    return () => window.clearTimeout(timeoutId)
+  }, [cargarDatos, initialDesde, initialHasta])
 
   async function handleGenerarCierre(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -91,7 +93,7 @@ function CierreModule({
 
       // 2. Recargar la tabla
       await cargarDatos(desde, hasta)
-    } catch (err: any) {
+    } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al generar el cierre contable.')
     } finally {
       setIsLoading(false)

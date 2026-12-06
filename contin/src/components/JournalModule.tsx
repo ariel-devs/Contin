@@ -1144,8 +1144,10 @@ function CentAmountInput({
   const holdTimeout = useRef<number | null>(null)
   const holdInterval = useRef<number | null>(null)
 
-  latestValue.current = value
-  latestOnChange.current = onChange
+  useEffect(() => {
+    latestValue.current = value
+    latestOnChange.current = onChange
+  }, [value, onChange])
 
   const stopHold = () => {
     if (holdTimeout.current !== null) {
