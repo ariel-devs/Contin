@@ -269,16 +269,40 @@ function parseDteDraft(value: unknown): DteDraft | null {
   }
 }
 
-function parseAccountDraft(value: unknown): AccountDraft | null {
-  if (typeof value !== 'object' || value === null) return null
+type AccountDraftValidation =
+  | { draft: AccountDraft; error: null }
+  | { draft: null; error: string }
+
+function validateAccountDraft(value: unknown): AccountDraftValidation {
+  if (typeof value !== 'object' || value === null) {
+    return { draft: null, error: 'Los datos de la cuenta no son válidos.' }
+  }
   const body = value as Record<string, unknown>
   const parent =
     typeof body.parentKey === 'string'
       ? body.parentKey.match(/^([PC]):([1-9]\d*)$/)
       : null
-  const parentId = parent ? parsePositiveId(parent[2]) : null
+  if (!parent) {
+    return { draft: null, error: 'La cuenta padre debe tener el formato P:id o C:id.' }
+  }
+  const parentId = parsePositiveId(parent[2])
+  if (parentId === null) {
+    return { draft: null, error: 'La cuenta padre debe tener el formato P:id o C:id.' }
+  }
   const nombre = typeof body.nombre === 'string' ? body.nombre.trim() : ''
+  if (nombre.length === 0) {
+    return { draft: null, error: 'El nombre de la cuenta es obligatorio.' }
+  }
+  if (nombre.length > 150) {
+    return { draft: null, error: 'El nombre de la cuenta no puede exceder 150 caracteres.' }
+  }
   const codigo = typeof body.codigo === 'string' ? body.codigo.trim() : ''
+  if (codigo.length === 0) {
+    return { draft: null, error: 'El código de la cuenta es obligatorio.' }
+  }
+  if (codigo.length > 20) {
+    return { draft: null, error: 'El código de la cuenta no puede exceder 20 caracteres.' }
+  }
   const classifications: AccountClassification[] = [
     'ACTIVO',
     'PASIVO',
@@ -287,33 +311,36 @@ function parseAccountDraft(value: unknown): AccountDraft | null {
     'COSTO',
     'GASTO',
   ]
-  const natures: AccountNature[] = ['DEUDORA', 'ACREEDORA']
-
   if (
-    !parent ||
-    parentId === null ||
-    nombre.length === 0 ||
-    nombre.length > 150 ||
-    codigo.length === 0 ||
-    codigo.length > 20 ||
     typeof body.clasificacion !== 'string' ||
-    !classifications.includes(body.clasificacion as AccountClassification) ||
-    typeof body.naturaleza !== 'string' ||
-    !natures.includes(body.naturaleza as AccountNature) ||
-    typeof body.permiteMovimientos !== 'boolean'
+    !classifications.includes(body.clasificacion as AccountClassification)
   ) {
-    return null
+    return { draft: null, error: 'La clasificación de la cuenta no es válida.' }
+  }
+  const natures: AccountNature[] = ['DEUDORA', 'ACREEDORA']
+  if (typeof body.naturaleza !== 'string' || !natures.includes(body.naturaleza as AccountNature)) {
+    return { draft: null, error: 'La naturaleza de la cuenta no es válida.' }
+  }
+  if (typeof body.permiteMovimientos !== 'boolean') {
+    return { draft: null, error: 'Debes indicar si la cuenta permite movimientos.' }
   }
 
   return {
-    nombre,
-    codigo,
-    clasificacion: body.clasificacion as AccountClassification,
-    naturaleza: body.naturaleza as AccountNature,
-    permiteMovimientos: body.permiteMovimientos,
-    parentType: parent[1] as 'P' | 'C',
-    parentId,
+    draft: {
+      nombre,
+      codigo,
+      clasificacion: body.clasificacion as AccountClassification,
+      naturaleza: body.naturaleza as AccountNature,
+      permiteMovimientos: body.permiteMovimientos,
+      parentType: parent[1] as 'P' | 'C',
+      parentId,
+    },
+    error: null,
   }
+}
+
+function parseAccountDraft(value: unknown): AccountDraft | null {
+  return validateAccountDraft(value).draft
 }
 
 function parseTerceroDraft(value: unknown): TerceroDraft | null {
@@ -1529,11 +1556,16 @@ app.post(
   authenticate,
   async (request, response) => {
     const companyId = parsePositiveId(request.params.companyId)
-    const draft = parseAccountDraft(request.body)
-    if (companyId === null || draft === null) {
-      response.status(400).json({ message: 'Revisa los datos de la cuenta y su cuenta padre.' })
+    const draftValidation = validateAccountDraft(request.body)
+    if (draftValidation.draft === null) {
+      response.status(400).json({ message: draftValidation.error })
       return
     }
+    if (companyId === null) {
+      response.status(400).json({ message: 'La empresa no es válida.' })
+      return
+    }
+    const draft = draftValidation.draft
 
     try {
       const connection = await database.connect()
@@ -3695,12 +3727,41 @@ app.post(
   async (request, response) => {
     const companyId = parsePositiveId(request.params.companyId)
     const bookId = parsePositiveId(request.params.bookId)
-    const body = request.body as { fechaInicio?: unknown; fechaFin?: unknown } | undefined
-    const fechaInicio = parseIsoDate(body?.fechaInicio)
-    const fechaFin = parseIsoDate(body?.fechaFin)
+    if (companyId === null || bookId === null) {
+      response.status(400).json({ message: 'La empresa o el período no son válidos.' })
+      return
+    }
 
-    if (companyId === null || bookId === null || !fechaInicio || !fechaFin || fechaInicio > fechaFin) {
-      response.status(400).json({ message: 'La empresa, el período o el rango de fechas no son válidos.' })
+    const body = request.body as { fechaInicio?: unknown; fechaFin?: unknown } | undefined
+    const rawFechaInicio = body?.fechaInicio
+    if (typeof rawFechaInicio !== 'string' || rawFechaInicio.trim() === '') {
+      response.status(400).json({ message: 'La fecha de inicio es obligatoria.' })
+      return
+    }
+    const rawFechaFin = body?.fechaFin
+    if (typeof rawFechaFin !== 'string' || rawFechaFin.trim() === '') {
+      response.status(400).json({ message: 'La fecha de fin es obligatoria.' })
+      return
+    }
+
+    const fechaInicio = parseIsoDate(rawFechaInicio)
+    if (!fechaInicio) {
+      response.status(400).json({
+        message: 'La fecha de inicio debe tener el formato YYYY-MM-DD y ser una fecha válida.',
+      })
+      return
+    }
+    const fechaFin = parseIsoDate(rawFechaFin)
+    if (!fechaFin) {
+      response.status(400).json({
+        message: 'La fecha de fin debe tener el formato YYYY-MM-DD y ser una fecha válida.',
+      })
+      return
+    }
+    if (fechaInicio > fechaFin) {
+      response.status(400).json({
+        message: 'La fecha de inicio no puede ser posterior a la fecha de fin.',
+      })
       return
     }
 
