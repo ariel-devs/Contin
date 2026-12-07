@@ -111,7 +111,7 @@ function Login({
       <section className="brand-panel" aria-label="Acerca de Contin">
         <a className="brand" href="/" aria-label="Contin, inicio">
           <span className="brand-mark" aria-hidden="true">
-            <img src="/contin-monograma.png" alt="" width={25} height={25} />
+            <img src="/contin-monograma.svg" alt="" style={{ width: '100%', height: '100%' }} />
           </span>
           <span>contin</span>
         </a>
@@ -214,7 +214,7 @@ function Login({
             <>
               <div className="mobile-brand" aria-label="Contin">
                 <span className="brand-mark" aria-hidden="true">
-                  <img src="/contin-monograma.png" alt="" width={25} height={25} />
+                  <img src="/contin-monograma.svg" alt="" style={{ width: '100%', height: '100%' }} />
                 </span>
                 <span>contin</span>
               </div>
