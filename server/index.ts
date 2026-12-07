@@ -47,25 +47,43 @@ const database = new sql.ConnectionPool({
 })
 
 const app = express()
-app.use(helmet())
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+        imgSrc: ["'self'", 'data:', 'https:'],
+        connectSrc: ["'self'"],
+      },
+    },
+    crossOriginEmbedderPolicy: false,
+  }),
+)
 
 const allowedOrigins =
   process.env.NODE_ENV === 'production'
-    ? (process.env.CORS_ORIGIN?.split(',') ?? [])
+    ? (process.env.CORS_ORIGIN?.split(',').map((s) => s.trim()).filter(Boolean) ?? [])
     : ['http://localhost:5173', 'http://localhost:3000']
 
-app.use(
+app.use((req, res, next) => {
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true)
-        return
-      }
+      // 1. Sin Origin: Postman, curl, health checks de Render
+      if (!origin) return callback(null, true)
+      // 2. Origen en la lista permitida
+      if (allowedOrigins.includes(origin)) return callback(null, true)
+      // 3. Mismo dominio (frontend y backend en el mismo servicio de Render)
+      const host = req.get('host')
+      if (host && origin === `https://${host}`) return callback(null, true)
+      // 4. Si no, rechazar
       callback(new Error('Not allowed by CORS'))
     },
     credentials: true,
-  }),
-)
+  })(req, res, next)
+})
 
 app.use(express.json({ limit: '2mb' }))
 
@@ -4123,9 +4141,14 @@ app.get(
 )
 
 const distPath = path.join(__dirname, '../dist')
+console.log('distPath:', distPath)
+console.log('index.html exists:', fs.existsSync(path.join(distPath, 'index.html')))
 app.use(express.static(distPath))
 
-app.get('/{*splat}', (_req, res) => {
+app.get('/{*splat}', (req, res, next) => {
+  if (req.path.startsWith('/api/')) {
+    return next()
+  }
   res.sendFile(path.join(distPath, 'index.html'))
 })
 
