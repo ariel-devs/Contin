@@ -10,7 +10,7 @@ import sql from 'mssql'
 const requiredEnvironmentVariables = ['DB_SERVER', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET'] as const
 import path from 'path'
 import { fileURLToPath } from 'url'
-import fs from 'fs'
+// import fs from 'fs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
