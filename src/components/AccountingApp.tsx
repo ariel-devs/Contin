@@ -257,7 +257,12 @@ function AccountingApp({
       <aside className="sidebar">
         <div className="sidebar-brand">
           <Link className="sidebar-logo" to="/" aria-label="Contin, inicio">
-            <span className="sidebar-logo-mark">c</span>
+            <img
+              src="/logo-contin.svg"
+              alt="Contin"
+              className="sidebar-logo-img"
+              style={{ height: sidebarCollapsed ? 32 : 28 }}
+            />
             {!sidebarCollapsed && <span>contin</span>}
           </Link>
           <button

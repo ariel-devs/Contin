@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 56" fill="none">
+    <rect width="56" height="56" rx="14" fill="#1d3553" />
+    <path d="M40 20a14 14 0 1 0 0 16" stroke="#91d9b8" stroke-width="4.5" stroke-linecap="round" />
+    <path d="M33 24h-8m0 0 4-4M25 24l4 4" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"
+        stroke-linejoin="round" />
+    <path d="M19 34h14" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" />
+    <text x="70" y="37" font-family="Manrope, sans-serif" font-size="26" font-weight="800"
+        fill="#1d3553" letter-spacing="-0.8">contin</text>
+</svg>

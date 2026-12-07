@@ -30,13 +30,18 @@
 .sidebar-logo {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     color: var(--color-navy);
     font-family: Manrope, sans-serif;
     font-size: 21px;
     font-weight: 800;
     letter-spacing: -0.8px;
     text-decoration: none;
+}
+
+.sidebar-logo-img {
+    width: auto;
+    flex: 0 0 auto;
 }
 
 .sidebar-logo-mark {
