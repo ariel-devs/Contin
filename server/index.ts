@@ -343,6 +343,15 @@ function parseAccountDraft(value: unknown): AccountDraft | null {
   return validateAccountDraft(value).draft
 }
 
+const nrcErrorMessage = 'El NRC debe tener el formato ######-# (6 dígitos, guion, 1 dígito).'
+
+function invalidNrcMessage(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null || !('nrc' in value)) return null
+  const nrc = (value as { nrc?: unknown }).nrc
+  if (typeof nrc !== 'string' || nrc.trim() === '') return null
+  return nrcPattern.test(nrc.trim()) ? null : nrcErrorMessage
+}
+
 function parseTerceroDraft(value: unknown): TerceroDraft | null {
   if (typeof value !== 'object' || value === null) return null
   const body = value as Record<string, unknown>
@@ -987,6 +996,11 @@ app.post(
   authenticate,
   async (request, response) => {
     const companyId = parsePositiveId(request.params.companyId)
+    const nrcError = invalidNrcMessage(request.body)
+    if (nrcError) {
+      response.status(400).json({ message: nrcError })
+      return
+    }
     const draft = parseTerceroDraft(request.body)
     if (companyId === null || draft === null) {
       response.status(400).json({ message: 'Revisa los datos del tercero.' })
@@ -1092,6 +1106,11 @@ app.patch(
   async (request, response) => {
     const companyId = parsePositiveId(request.params.companyId)
     const terceroId = parsePositiveId(request.params.terceroId)
+    const nrcError = invalidNrcMessage(request.body)
+    if (nrcError) {
+      response.status(400).json({ message: nrcError })
+      return
+    }
     const draft = parseTerceroDraft(request.body)
     if (companyId === null || terceroId === null || draft === null) {
       response.status(400).json({ message: 'Revisa los datos del tercero.' })

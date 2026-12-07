@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { apiRequest, HttpError } from '../services/accountingApi'
+import { isValidNrc } from '../utils/validators'
 import type { Company, LoginSession, Tercero, TipoContribuyente } from '../types/accounting'
 import { Icon } from './Icon'
 import './TercerosModule.css'
@@ -27,7 +28,6 @@ const emptyDraft: TerceroDraft = {
 }
 
 const nitPattern = /^\d{4}-\d{6}-\d{3}-\d{1}$/
-const nrcPattern = /^\d{6}-\d{1}$/
 const telefonoPattern = /^\d{8}$/
 const correoPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const nombreRazonSocialPattern = /^[A-Za-zÁÉÍÓÚÑáéíóúñÜü\s.,&'-]+$/
@@ -157,7 +157,7 @@ function TercerosModule({
   const nrcRequerido = esContribuyente
 
   const nitValido = !draft.nit.trim() || nitPattern.test(draft.nit.trim())
-  const nrcValido = !draft.nrc.trim() || nrcPattern.test(draft.nrc.trim())
+  const nrcValido = !draft.nrc.trim() || isValidNrc(draft.nrc)
   const correoValido =
     !draft.correo.trim() || correoPattern.test(draft.correo.trim())
   const telefonoValido =
@@ -183,7 +183,7 @@ function TercerosModule({
       touched.nrc && nrcRequerido && !draft.nrc.trim()
         ? 'El NRC es obligatorio para contribuyentes.'
         : touched.nrc && draft.nrc.length > 0 && !nrcValido
-          ? 'El NRC debe tener el formato ######-#.'
+          ? 'El NRC debe tener el formato ######-# (6 dígitos, guion, 1 dígito).'
           : '',
     correo:
       touched.correo && draft.correo.length > 0 && !correoValido
@@ -245,7 +245,7 @@ function TercerosModule({
       return 'El NRC es obligatorio para contribuyentes (Gran, Mediano o Pequeño).'
     }
     if (!nrcValido) {
-      return 'El NRC debe tener el formato ######-# (7 dígitos separados por guion).'
+      return 'El NRC debe tener el formato ######-# (6 dígitos, guion, 1 dígito).'
     }
     if (!correoValido) {
       return 'El correo electrónico no es válido.'

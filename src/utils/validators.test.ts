@@ -31,6 +31,14 @@ describe('isValidNrc', () => {
   it('acepta un NRC con formato ######-#', () => {
     expect(isValidNrc('123456-7')).toBe(true)
   })
+
+  it('rechaza un NRC con menos de 6 digitos', () => {
+    expect(isValidNrc('12345-7')).toBe(false)
+  })
+
+  it('rechaza un NRC sin guion', () => {
+    expect(isValidNrc('1234567')).toBe(false)
+  })
 })
 
 describe('isValidRazonSocial', () => {
