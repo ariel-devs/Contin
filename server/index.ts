@@ -48,6 +48,7 @@ const database = new sql.ConnectionPool({
 })
 
 const app = express()
+app.set('trust proxy', 1)
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -4142,8 +4143,8 @@ app.get(
 )
 
 const distPath = path.join(__dirname, '../dist')
-console.log('distPath:', distPath)
-console.log('index.html exists:', fs.existsSync(path.join(distPath, 'index.html')))
+// console.log('distPath:', distPath)
+// console.log('index.html exists:', fs.existsSync(path.join(distPath, 'index.html')))
 app.use(express.static(distPath))
 
 app.get('/{*splat}', (req, res, next) => {
